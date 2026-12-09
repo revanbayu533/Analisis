@@ -2080,7 +2080,7 @@ with tab_roles:
                     f"<span style='color:{radar_palette[idx % len(radar_palette)]}'><b>{player_vals_map[pname][i_attr]}</b></span>"
                     for idx, pname in enumerate(compared)
                 ]
-                theta_labels.append(f"{attr_title}<br>{' · '.join(val_parts)}")
+                theta_labels.append(f"{attr_title}<br>{'·'.join(val_parts)}")
 
             for idx, pname in enumerate(compared):
                 vals = player_vals_map[pname]
@@ -2100,6 +2100,7 @@ with tab_roles:
                 )
             fig_radar.update_layout(
                 polar=dict(
+                    domain=dict(x=[0.12, 0.88], y=[0.06, 0.94]),
                     bgcolor="rgba(0,0,0,0)",
                     radialaxis=dict(
                         visible=True,
@@ -2109,12 +2110,15 @@ with tab_roles:
                         ticks="",
                         gridcolor="rgba(148,163,184,0.20)",
                     ),
-                    angularaxis=dict(gridcolor="rgba(148,163,184,0.20)"),
+                    angularaxis=dict(
+                        gridcolor="rgba(148,163,184,0.20)",
+                        tickfont=dict(size=10),
+                    ),
                 ),
                 title=f"Radar Atribut Kunci — {selected_role}",
             )
-            fig_radar = _style_plotly(fig_radar, height=460)
-            fig_radar.update_layout(margin=dict(l=56, r=56, t=58, b=76))
+            fig_radar = _style_plotly(fig_radar, height=450)
+            fig_radar.update_layout(margin=dict(l=76, r=76, t=54, b=82))
             st.plotly_chart(fig_radar, width="stretch", config=PLOTLY_CONFIG)
 
             # Tabel angka atribut tepat di bawah radar agar langsung terbaca tanpa perlu hover
