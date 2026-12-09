@@ -2062,40 +2062,59 @@ with tab_roles:
             cmp_table_data: dict[str, list[Any]] = {
                 "Atribut": [a.replace("_", " ").title() for a in role_attrs]
             }
-            for idx, pname in enumerate(compared):
+            player_vals_map: dict[str, list[int]] = {}
+            for pname in compared:
                 prow = df_filtered[df_filtered["name"] == pname].iloc[0]
                 vals = [
                     0 if pd.isna(v := pd.to_numeric(prow.get(a, 0), errors="coerce")) else int(v)
                     for a in role_attrs
                 ]
+                player_vals_map[pname] = vals
                 cmp_table_data[pname] = vals
+
+            # Label atribut dengan angka perbandingan berwarna di bawah nama atribut
+            theta_labels: list[str] = []
+            for i_attr, attr in enumerate(role_attrs):
+                attr_title = attr.replace("_", " ").title()
+                val_parts = [
+                    f"<span style='color:{radar_palette[idx % len(radar_palette)]}'><b>{player_vals_map[pname][i_attr]}</b></span>"
+                    for idx, pname in enumerate(compared)
+                ]
+                theta_labels.append(f"{attr_title}<br>{' · '.join(val_parts)}")
+
+            for idx, pname in enumerate(compared):
+                vals = player_vals_map[pname]
                 color = radar_palette[idx % len(radar_palette)]
-                text_positions = ["top center", "bottom center", "middle right"]
                 fig_radar.add_trace(
                     go.Scatterpolar(
                         r=vals + [vals[0]],
-                        theta=[a.replace("_", " ").title() for a in role_attrs] + [role_attrs[0].replace("_", " ").title()],
-                        mode="lines+markers+text",
-                        text=[f"<b>{v}</b>" for v in vals] + [""],
-                        textposition=text_positions[idx % len(text_positions)],
-                        textfont=dict(size=11, color=color),
+                        theta=theta_labels + [theta_labels[0]],
+                        mode="lines+markers",
                         fill="toself",
                         line=dict(color=color, width=2.2),
                         opacity=0.72,
                         name=pname,
-                        hovertemplate="<b>%{fullData.name}</b><br>%{theta}: <b>%{r}</b>/20<extra></extra>",
+                        customdata=[a.replace("_", " ").title() for a in role_attrs] + [role_attrs[0].replace("_", " ").title()],
+                        hovertemplate="<b>%{fullData.name}</b><br>%{customdata}: <b>%{r}</b>/20<extra></extra>",
                     )
                 )
             fig_radar.update_layout(
                 polar=dict(
                     bgcolor="rgba(0,0,0,0)",
-                    radialaxis=dict(visible=True, range=[0, 20], gridcolor="rgba(148,163,184,0.20)"),
+                    radialaxis=dict(
+                        visible=True,
+                        range=[0, 20],
+                        showticklabels=False,
+                        showline=False,
+                        ticks="",
+                        gridcolor="rgba(148,163,184,0.20)",
+                    ),
                     angularaxis=dict(gridcolor="rgba(148,163,184,0.20)"),
                 ),
                 title=f"Radar Atribut Kunci — {selected_role}",
             )
-            fig_radar = _style_plotly(fig_radar, height=450)
-            fig_radar.update_layout(margin=dict(l=48, r=48, t=54, b=72))
+            fig_radar = _style_plotly(fig_radar, height=460)
+            fig_radar.update_layout(margin=dict(l=56, r=56, t=58, b=76))
             st.plotly_chart(fig_radar, width="stretch", config=PLOTLY_CONFIG)
 
             # Tabel angka atribut tepat di bawah radar agar langsung terbaca tanpa perlu hover
