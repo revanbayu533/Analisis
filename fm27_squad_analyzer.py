@@ -2059,17 +2059,26 @@ with tab_roles:
         radar_palette = ["#10b981", "#38bdf8", "#f59e0b"]
         if compared and role_attrs:
             fig_radar = go.Figure()
+            cmp_table_data: dict[str, list[Any]] = {
+                "Atribut": [a.replace("_", " ").title() for a in role_attrs]
+            }
             for idx, pname in enumerate(compared):
                 prow = df_filtered[df_filtered["name"] == pname].iloc[0]
                 vals = [
                     0 if pd.isna(v := pd.to_numeric(prow.get(a, 0), errors="coerce")) else int(v)
                     for a in role_attrs
                 ]
+                cmp_table_data[pname] = vals
                 color = radar_palette[idx % len(radar_palette)]
+                trace_mode = "lines+markers+text" if len(compared) == 1 else "lines+markers"
                 fig_radar.add_trace(
                     go.Scatterpolar(
                         r=vals + [vals[0]],
                         theta=[a.replace("_", " ").title() for a in role_attrs] + [role_attrs[0].replace("_", " ").title()],
+                        mode=trace_mode,
+                        text=[str(v) for v in vals] + [""],
+                        textposition="top center",
+                        textfont=dict(size=11, color="#f8fafc"),
                         fill="toself",
                         line=dict(color=color, width=2.2),
                         opacity=0.72,
@@ -2088,6 +2097,18 @@ with tab_roles:
             fig_radar = _style_plotly(fig_radar, height=450)
             fig_radar.update_layout(margin=dict(l=48, r=48, t=54, b=72))
             st.plotly_chart(fig_radar, width="stretch", config=PLOTLY_CONFIG)
+
+            # Tabel angka atribut tepat di bawah radar agar langsung terbaca tanpa perlu hover
+            cmp_df = pd.DataFrame(cmp_table_data)
+            if len(compared) >= 2:
+                winners: list[str] = []
+                for i_row in range(len(cmp_df)):
+                    scores = {p: int(cmp_df.loc[i_row, p]) for p in compared}
+                    max_v = max(scores.values())
+                    top_ps = [p.split()[-1] for p, v in scores.items() if v == max_v]
+                    winners.append("Seri" if len(top_ps) > 1 else f"🏆 {top_ps[0]}")
+                cmp_df["Unggul"] = winners
+            st.dataframe(cmp_df, width="stretch", hide_index=True)
         else:
             st.info("Pilih minimal 1 pemain (dan pastikan kolom atribut tersedia) untuk melihat radar.")
 
