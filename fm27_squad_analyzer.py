@@ -1531,6 +1531,11 @@ def analyze_opponent_from_fmsave(
             )
             is_neutral_opp = bool(_safe_getattr(fx, "is_neutral_venue", False))
             opp_venue = "⚖️ Netral" if is_neutral_opp else ("🏠 Home" if is_home else "✈️ Away")
+            comp_label = _resolve_competition_name(
+                _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
+            )
+            is_neutral_opp = bool(_safe_getattr(fx, "is_neutral_venue", False))
+            opp_venue = "⚖️ Netral" if is_neutral_opp else ("🏠 Home" if is_home else "✈️ Away")
             opp_matches.append(
                 {
                     "date": str(_safe_getattr(fx, "date") or ""),
@@ -2847,23 +2852,84 @@ with tab_match:
                 if league_df.empty:
                     st.info("Klasemen liga belum terbaca dari save `.fm` ini.")
                 else:
-                    st.dataframe(
-                        league_df[["pos", "club", "played", "won", "drawn", "lost", "gf", "ga", "gd", "points"]],
-                        width="stretch",
-                        height=int(38 + len(league_df) * 35),
-                        hide_index=True,
-                        column_config={
-                            "pos": st.column_config.NumberColumn("#", format="%d"),
-                            "club": st.column_config.TextColumn("Klub"),
-                            "played": st.column_config.NumberColumn("M", format="%d"),
-                            "won": st.column_config.NumberColumn("Mng", format="%d"),
-                            "drawn": st.column_config.NumberColumn("Seri", format="%d"),
-                            "lost": st.column_config.NumberColumn("Klh", format="%d"),
-                            "gf": st.column_config.NumberColumn("GM", format="%d"),
-                            "ga": st.column_config.NumberColumn("GK", format="%d"),
-                            "gd": st.column_config.NumberColumn("SG", format="%+d"),
-                            "points": st.column_config.NumberColumn("Poin", format="%d"),
-                        },
+                    total_clubs = len(league_df)
+                    rel_cutoff = total_clubs - 3 if total_clubs >= 16 else total_clubs - 2
+
+                    tbl_rows_html: list[str] = []
+                    for _, lr in league_df.iterrows():
+                        pos_n = int(lr["pos"])
+                        c_name = str(lr["club"])
+                        is_own = (c_name == club_label) or (lr.get("club_uid") == active_club_uid)
+
+                        if pos_n == 1:
+                            badge = "<span style='background:rgba(245,158,11,0.22);color:#fbbf24;border:1px solid rgba(245,158,11,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>C</span>"
+                            border_color = "#fbbf24"
+                        elif 2 <= pos_n <= 4:
+                            badge = "<span style='background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UCL</span>"
+                            border_color = "#38bdf8"
+                        elif pos_n == 5:
+                            badge = "<span style='background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UEL</span>"
+                            border_color = "#fb923c"
+                        elif pos_n == 6:
+                            badge = "<span style='background:rgba(52,211,153,0.18);color:#34d399;border:1px solid rgba(52,211,153,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UECL</span>"
+                            border_color = "#34d399"
+                        elif pos_n > rel_cutoff:
+                            badge = "<span style='background:rgba(244,63,94,0.20);color:#fb7185;border:1px solid rgba(244,63,94,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>R</span>"
+                            border_color = "#f43f5e"
+                        else:
+                            badge = ""
+                            border_color = "transparent"
+
+                        row_bg = "background:rgba(16,185,129,0.14);font-weight:700;" if is_own else ""
+                        gd_val = int(lr["gd"])
+                        gd_str = f"+{gd_val}" if gd_val > 0 else str(gd_val)
+                        tbl_rows_html.append(
+                            f"<tr style='border-top:1px solid rgba(148,163,184,0.14);border-left:3px solid {border_color};{row_bg}'>"
+                            f"<td style='padding:6px 6px;text-align:center;width:32px;'>{pos_n}</td>"
+                            f"<td style='padding:6px 4px;text-align:center;width:48px;'>{badge}</td>"
+                            f"<td style='padding:6px 8px;text-align:left;white-space:nowrap;'>{c_name}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['played'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['won'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['drawn'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['lost'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['gf'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{int(lr['ga'])}</td>"
+                            f"<td style='padding:6px 6px;text-align:center;'>{gd_str}</td>"
+                            f"<td style='padding:6px 8px;text-align:center;font-weight:700;'>{int(lr['points'])}</td>"
+                            f"</tr>"
+                        )
+
+                    st.markdown(
+                        f"""
+                        <div style="overflow-x:auto;border:1px solid rgba(148,163,184,0.22);border-radius:12px;background:rgba(148,163,184,0.04);">
+                            <table style="width:100%;border-collapse:collapse;font-size:0.84rem;user-select:none;">
+                                <thead>
+                                    <tr style="background:rgba(148,163,184,0.10);color:#cbd5e1;">
+                                        <th style="padding:8px 6px;text-align:center;">#</th>
+                                        <th style="padding:8px 4px;text-align:center;">Zona</th>
+                                        <th style="padding:8px 8px;text-align:left;">Klub</th>
+                                        <th style="padding:8px 6px;text-align:center;">M</th>
+                                        <th style="padding:8px 6px;text-align:center;">Mng</th>
+                                        <th style="padding:8px 6px;text-align:center;">Seri</th>
+                                        <th style="padding:8px 6px;text-align:center;">Klh</th>
+                                        <th style="padding:8px 6px;text-align:center;">GM</th>
+                                        <th style="padding:8px 6px;text-align:center;">GK</th>
+                                        <th style="padding:8px 6px;text-align:center;">SG</th>
+                                        <th style="padding:8px 8px;text-align:center;">Poin</th>
+                                    </tr>
+                                </thead>
+                                <tbody>{''.join(tbl_rows_html)}</tbody>
+                            </table>
+                        </div>
+                        <div style="margin-top:0.55rem;font-size:0.78rem;opacity:0.85;display:flex;flex-wrap:wrap;gap:0.65rem;">
+                            <span><b style="color:#fbbf24;">C</b> Juara / Puncak</span>
+                            <span><b style="color:#38bdf8;">UCL</b> Champions League</span>
+                            <span><b style="color:#fb923c;">UEL</b> Europa League</span>
+                            <span><b style="color:#34d399;">UECL</b> Conference League</span>
+                            <span><b style="color:#fb7185;">R</b> Degradasi</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
                     )
             with lc2:
                 all_comp_names = sorted(
