@@ -2131,7 +2131,12 @@ with tab_roles:
                     top_ps = [p.split()[-1] for p, v in scores.items() if v == max_v]
                     winners.append("Seri" if len(top_ps) > 1 else f"🏆 {top_ps[0]}")
                 cmp_df["Unggul"] = winners
-            st.dataframe(cmp_df, width="stretch", hide_index=True)
+            st.dataframe(
+                cmp_df,
+                width="stretch",
+                hide_index=True,
+                key=f"radar_cmp_{selected_role}_{'_'.join(compared)}",
+            )
         else:
             st.info("Pilih minimal 1 pemain (dan pastikan kolom atribut tersedia) untuk melihat radar.")
 
