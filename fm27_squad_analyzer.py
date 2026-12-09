@@ -215,18 +215,51 @@ def _compute_pillar_score(df: pd.DataFrame, attrs: list[str]) -> pd.Series:
     return num_df.mean(axis=1).fillna(0.0).round(1)
 
 
-def _style_plotly(fig: go.Figure, height: int = 380) -> go.Figure:
-    """Terapkan gaya visual modern & bersih pada grafik Plotly."""
+PLOTLY_CONFIG: dict[str, Any] = {
+    "displayModeBar": False,
+    "doubleClick": False,
+    "scrollZoom": False,
+    "showTips": False,
+}
+
+
+def _style_plotly(fig: go.Figure, height: int = 380, legend_bottom: bool = True) -> go.Figure:
+    """Terapkan gaya visual modern, bersih, tanpa overlap & nonaktifkan zoom/double-click."""
+    legend_cfg = (
+        dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.18,
+            xanchor="center",
+            x=0.5,
+            title_text="",
+            itemclick=False,
+            itemdoubleclick=False,
+        )
+        if legend_bottom
+        else dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="center",
+            x=0.5,
+            title_text="",
+            itemclick=False,
+            itemdoubleclick=False,
+        )
+    )
     fig.update_layout(
         height=height,
+        dragmode=False,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=16, r=16, t=48, b=16),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        title=dict(x=0.0, xanchor="left", y=0.97, font=dict(size=15)),
+        margin=dict(l=24, r=24, t=54, b=68 if legend_bottom else 36),
+        legend=legend_cfg,
         hoverlabel=dict(bgcolor="#0f172a", font_color="#f8fafc", bordercolor="#334155"),
     )
-    fig.update_xaxes(showgrid=True, gridcolor="rgba(148,163,184,0.12)", zeroline=False)
-    fig.update_yaxes(showgrid=True, gridcolor="rgba(148,163,184,0.12)", zeroline=False)
+    fig.update_xaxes(showgrid=True, gridcolor="rgba(148,163,184,0.12)", zeroline=False, fixedrange=True)
+    fig.update_yaxes(showgrid=True, gridcolor="rgba(148,163,184,0.12)", zeroline=False, fixedrange=True)
     return fig
 
 
@@ -957,24 +990,19 @@ def evaluate_tactical_styles(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_pitch_figure(xi_df: pd.DataFrame, formation_name: str) -> go.Figure:
-    """Gambar visual lapangan sepak bola taktis dengan node Best XI."""
+    """Gambar visual lapangan sepak bola taktis yang lega di desktop maupun mobile."""
     fig = go.Figure()
 
     # Garis lapangan (koordinat 0..100 x 0..100)
-    line_style = dict(color="rgba(255, 255, 255, 0.35)", width=1.6)
+    line_style = dict(color="rgba(255, 255, 255, 0.32)", width=1.5)
     shapes = [
-        # Batas luar lapangan
-        dict(type="rect", x0=2, y0=2, x1=98, y1=98, line=line_style, fillcolor="rgba(16, 185, 129, 0.10)"),
-        # Garis tengah
-        dict(type="line", x0=2, y0=50, x1=98, y1=50, line=line_style),
-        # Lingkaran tengah
-        dict(type="circle", x0=38, y0=40, x1=62, y1=60, line=line_style),
-        # Kotak penalti bawah (sendiri)
-        dict(type="rect", x0=22, y0=2, x1=78, y1=18, line=line_style),
-        dict(type="rect", x0=36, y0=2, x1=64, y1=8, line=line_style),
-        # Kotak penalti atas (lawan)
-        dict(type="rect", x0=22, y0=82, x1=78, y1=98, line=line_style),
-        dict(type="rect", x0=36, y0=92, x1=64, y1=98, line=line_style),
+        dict(type="rect", x0=3, y0=3, x1=97, y1=97, line=line_style, fillcolor="rgba(16, 185, 129, 0.10)"),
+        dict(type="line", x0=3, y0=50, x1=97, y1=50, line=line_style),
+        dict(type="circle", x0=37, y0=41, x1=63, y1=59, line=line_style),
+        dict(type="rect", x0=22, y0=3, x1=78, y1=18, line=line_style),
+        dict(type="rect", x0=36, y0=3, x1=64, y1=9, line=line_style),
+        dict(type="rect", x0=22, y0=82, x1=78, y1=97, line=line_style),
+        dict(type="rect", x0=36, y0=91, x1=64, y1=97, line=line_style),
     ]
 
     if not xi_df.empty:
@@ -982,10 +1010,14 @@ def build_pitch_figure(xi_df: pd.DataFrame, formation_name: str) -> go.Figure:
             "#f59e0b" if row["status"].startswith("⚠️") else POS_COLORS.get(row["pos_group"], "#10b981")
             for _, row in xi_df.iterrows()
         ]
-        short_names = [
-            f"<b>{str(r['name']).split()[-1]}</b><br>{r['slot']} • CA {r['ca']}"
-            for _, r in xi_df.iterrows()
-        ]
+        # Label ringkas supaya tidak bertabrakan/dempet di layar HP
+        short_names = []
+        for _, r in xi_df.iterrows():
+            last = str(r["name"]).split()[-1]
+            if len(last) > 10:
+                last = last[:9] + "…"
+            short_names.append(f"<b>{last}</b><br><span style='font-size:10px;opacity:0.88'>{r['slot']} • {r['ca']}</span>")
+
         hover_texts = [
             f"<b>{r['name']}</b><br>Slot: {r['slot']} ({r['role']})<br>Posisi Asli: {r['position']}<br>"
             f"Usia: {r['age']} thn • CA: {r['ca']} / PA: {r['pa']}<br>Status: {r['status']}"
@@ -996,10 +1028,10 @@ def build_pitch_figure(xi_df: pd.DataFrame, formation_name: str) -> go.Figure:
                 x=xi_df["x"],
                 y=xi_df["y"],
                 mode="markers+text",
-                marker=dict(size=28, color=colors, line=dict(width=2.2, color="#f8fafc")),
+                marker=dict(size=22, color=colors, line=dict(width=2.0, color="#f8fafc")),
                 text=short_names,
                 textposition="bottom center",
-                textfont=dict(size=11, color="#f8fafc"),
+                textfont=dict(size=10, color="#f8fafc"),
                 hovertext=hover_texts,
                 hoverinfo="text",
                 showlegend=False,
@@ -1007,14 +1039,15 @@ def build_pitch_figure(xi_df: pd.DataFrame, formation_name: str) -> go.Figure:
         )
 
     fig.update_layout(
-        title=f"Visual Formasi Best XI — {formation_name}",
+        title=dict(text=f"Visual Formasi — {formation_name}", x=0.0, xanchor="left", font=dict(size=15)),
         shapes=shapes,
+        dragmode=False,
         xaxis=dict(range=[0, 100], visible=False, fixedrange=True),
-        yaxis=dict(range=[0, 100], visible=False, fixedrange=True, scaleanchor="x", scaleratio=1.18),
-        height=560,
+        yaxis=dict(range=[-3, 101], visible=False, fixedrange=True),
+        height=600,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=10, r=10, t=44, b=10),
+        margin=dict(l=8, r=8, t=44, b=12),
         hoverlabel=dict(bgcolor="#0f172a", font_color="#f8fafc", bordercolor="#334155"),
     )
     return fig
@@ -1809,7 +1842,7 @@ with tab_overview:
             annotation_font_size=11,
         )
         fig_scatter.update_traces(marker=dict(line=dict(width=1, color="rgba(255,255,255,0.45)")))
-        st.plotly_chart(_style_plotly(fig_scatter, height=420), width="stretch")
+        st.plotly_chart(_style_plotly(fig_scatter, height=430), width="stretch", config=PLOTLY_CONFIG)
 
     with col_right:
         age_bins = pd.cut(
@@ -1828,8 +1861,8 @@ with tab_overview:
             color_discrete_map=AGE_COLORS,
             title="Struktur Usia Skuad",
         )
-        fig_age.update_traces(textposition="inside", textinfo="percent+value")
-        st.plotly_chart(_style_plotly(fig_age, height=280), width="stretch")
+        fig_age.update_traces(textposition="inside", textinfo="percent+value", textfont=dict(color="#ffffff", size=12))
+        st.plotly_chart(_style_plotly(fig_age, height=320), width="stretch", config=PLOTLY_CONFIG)
 
         top_star = df_filtered.sort_values("ca", ascending=False).iloc[0]
         wk_pool = df_filtered[df_filtered["age"] <= 21]
@@ -1929,7 +1962,9 @@ with tab_depth:
             title="Perbandingan Kualitas Sekarang (CA) vs Potensi (PA) per Lini",
             labels={"pos_group": "Lini", "Skor": "Ability (0–200)"},
         )
-        st.plotly_chart(_style_plotly(fig_depth, height=340), width="stretch")
+        fig_depth.update_traces(textposition="outside", textfont=dict(color="#f8fafc", size=12))
+        fig_depth.update_yaxes(range=[0, max(205, float(depth_melt["Skor"].max()) + 22)])
+        st.plotly_chart(_style_plotly(fig_depth, height=370), width="stretch", config=PLOTLY_CONFIG)
 
     with c_d2:
         st.subheader("Ringkasan Visual per Lini")
@@ -2039,6 +2074,7 @@ with tab_roles:
                         line=dict(color=color, width=2.2),
                         opacity=0.72,
                         name=pname,
+                        hovertemplate="<b>%{fullData.name}</b><br>%{theta}: <b>%{r}</b>/20<extra></extra>",
                     )
                 )
             fig_radar.update_layout(
@@ -2049,7 +2085,9 @@ with tab_roles:
                 ),
                 title=f"Radar Atribut Kunci — {selected_role}",
             )
-            st.plotly_chart(_style_plotly(fig_radar, height=430), width="stretch")
+            fig_radar = _style_plotly(fig_radar, height=450)
+            fig_radar.update_layout(margin=dict(l=48, r=48, t=54, b=72))
+            st.plotly_chart(fig_radar, width="stretch", config=PLOTLY_CONFIG)
         else:
             st.info("Pilih minimal 1 pemain (dan pastikan kolom atribut tersedia) untuk melihat radar.")
 
@@ -2167,7 +2205,7 @@ with tab_tactics:
         p_col1, p_col2 = st.columns([3, 2])
         with p_col1:
             pitch_title = f"{squad_mode_label} — {chosen_formation}"
-            st.plotly_chart(build_pitch_figure(xi_df, pitch_title), width="stretch")
+            st.plotly_chart(build_pitch_figure(xi_df, pitch_title), width="stretch", config=PLOTLY_CONFIG)
 
         with p_col2:
             st.subheader(f"{squad_mode_label} — {chosen_formation}")
@@ -2319,7 +2357,7 @@ with tab_perf:
                 fig_hidden.add_hrect(y0=13.5, y1=20.5, fillcolor="rgba(16, 185, 129, 0.07)", line_width=0)
                 fig_hidden.update_xaxes(range=[1, 20.5])
                 fig_hidden.update_yaxes(range=[1, 20.5])
-                st.plotly_chart(_style_plotly(fig_hidden, height=400), width="stretch")
+                st.plotly_chart(_style_plotly(fig_hidden, height=410), width="stretch", config=PLOTLY_CONFIG)
 
             with hc_right:
                 st.subheader("Profil Hidden Attributes Skuad")
@@ -2393,7 +2431,7 @@ with tab_perf:
                         title="Ketajaman Finishing: Gol Aktual vs xG",
                         labels={"Nilai": "Jumlah", "name": ""},
                     )
-                    st.plotly_chart(_style_plotly(fig_xg, height=380), width="stretch")
+                    st.plotly_chart(_style_plotly(fig_xg, height=390), width="stretch", config=PLOTLY_CONFIG)
                 else:
                     st.info("Belum ada data gol / xG untuk ditampilkan.")
 
@@ -2537,7 +2575,9 @@ with tab_match:
                             color_discrete_map={club_label: "#10b981", selected_opp_name: "#f43f5e"},
                             title="Perbandingan Kualitas Lini (Kita vs Lawan)",
                         )
-                        st.plotly_chart(_style_plotly(fig_cmp, height=320), width="stretch")
+                        fig_cmp.update_traces(textposition="outside", textfont=dict(color="#f8fafc", size=12))
+                        fig_cmp.update_yaxes(range=[0, 205])
+                        st.plotly_chart(_style_plotly(fig_cmp, height=350), width="stretch", config=PLOTLY_CONFIG)
 
                     # Baris 2: Kelemahan, Kekuatan, & Saran Taktik Counter
                     wc1, wc2 = st.columns(2)
@@ -2897,8 +2937,8 @@ with tab_contracts:
             hover_data={"position": True, "ca": True, "contract_expires": True, "wage_pw": False},
             labels={"wage_pw": "Gaji / Minggu", "name": "", "pos_group": "Lini"},
         )
-        fig_wage.update_traces(textposition="outside")
-        st.plotly_chart(_style_plotly(fig_wage, height=380), width="stretch")
+        fig_wage.update_traces(textposition="outside", textfont=dict(color="#f8fafc", size=11))
+        st.plotly_chart(_style_plotly(fig_wage, height=400), width="stretch", config=PLOTLY_CONFIG)
 
         with st.expander("Lihat detail kontrak & gaji"):
             st.dataframe(
