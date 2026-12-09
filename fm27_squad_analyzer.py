@@ -1416,6 +1416,9 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
             if opp_uid is not None and opp_uid != club_uid:
                 club_map[opp_name] = int(opp_uid)
 
+            is_neutral = bool(_safe_getattr(fx, "is_neutral_venue", False))
+            venue_label = "⚖️ Netral" if is_neutral else ("🏠 Home" if is_home else "✈️ Away")
+
             played = bool(_safe_getattr(fx, "played", False))
             if not played:
                 if game_date is not None and fx_date is not None and fx_date < game_date:
@@ -1424,7 +1427,7 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                     {
                         "date": str(fx_date or ""),
                         "_sort_date": fx_date,
-                        "venue": "🏠 Home" if is_home else "✈️ Away",
+                        "venue": venue_label,
                         "opponent": opp_name,
                         "opponent_uid": opp_uid,
                         "competition": comp,
@@ -1439,7 +1442,7 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                     {
                         "date": str(fx_date or ""),
                         "_sort_date": fx_date,
-                        "venue": "🏠 Home" if is_home else "✈️ Away",
+                        "venue": venue_label,
                         "opponent": opp_name,
                         "skor": f"{gf_m} - {ga_m}",
                         "hasil": res,
@@ -1526,11 +1529,13 @@ def analyze_opponent_from_fmsave(
             comp_label = _resolve_competition_name(
                 _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
             )
+            is_neutral_opp = bool(_safe_getattr(fx, "is_neutral_venue", False))
+            opp_venue = "⚖️ Netral" if is_neutral_opp else ("🏠 Home" if is_home else "✈️ Away")
             opp_matches.append(
                 {
                     "date": str(_safe_getattr(fx, "date") or ""),
                     "_sort_date": _safe_getattr(fx, "date"),
-                    "venue": "Home" if is_home else "Away",
+                    "venue": opp_venue,
                     "lawan": vs_name,
                     "skor": f"{gf} - {ga}",
                     "hasil": res_badge,
