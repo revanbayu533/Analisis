@@ -1550,7 +1550,6 @@ active_club_uid: int | None = None
 def _detect_default_fm_dir() -> str:
     """Deteksi otomatis folder save FM27 di komputer lokal."""
     candidates = [
-        r"C:\Users\revan\OneDrive\Documents\Sports Interactive\Football Manager 27\games",
         os.path.join(os.path.expanduser("~"), "OneDrive", "Documents", "Sports Interactive", "Football Manager 27", "games"),
         os.path.join(os.path.expanduser("~"), "Documents", "Sports Interactive", "Football Manager 27", "games"),
     ]
@@ -1575,19 +1574,35 @@ if input_mode == "Baca File .fm (fmsave)":
     else:
         default_fm_dir = _detect_default_fm_dir()
         local_path = st.sidebar.text_input(
-            "Folder / file .fm (otomatis terdeteksi)",
+            "Folder / file .fm lokal (opsional di cloud)",
             value=default_fm_dir,
             placeholder=r"C:\Users\Nama\Documents\Sports Interactive\Football Manager 27\games",
         )
         if st.sidebar.button("🔄 Refresh Save Terbaru", width="stretch"):
             st.cache_data.clear()
             st.rerun()
-        uploaded_fm = st.sidebar.file_uploader("Atau upload file .fm", type=["fm"])
+        uploaded_fm = st.sidebar.file_uploader("Upload file .fm (disarankan untuk Cloud / HP)", type=["fm"])
 
         cleaned_path = local_path.strip().strip('"').strip("'") if local_path else ""
         target_path = None
-        temp_file_path = None
-        if cleaned_path:
+        if uploaded_fm is not None:
+            upload_sig = (uploaded_fm.name, uploaded_fm.size)
+            if st.session_state.get("_uploaded_fm_sig") != upload_sig or not os.path.isfile(
+                st.session_state.get("_uploaded_fm_path", "")
+            ):
+                old_tmp = st.session_state.get("_uploaded_fm_path")
+                if old_tmp and os.path.exists(old_tmp):
+                    try:
+                        os.remove(old_tmp)
+                    except OSError:
+                        pass
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".fm") as tmp:
+                    tmp.write(uploaded_fm.getvalue())
+                    st.session_state["_uploaded_fm_path"] = tmp.name
+                    st.session_state["_uploaded_fm_sig"] = upload_sig
+            target_path = st.session_state["_uploaded_fm_path"]
+            active_save_path = target_path
+        elif cleaned_path:
             if os.path.isfile(cleaned_path):
                 target_path = cleaned_path
                 active_save_path = cleaned_path
@@ -1605,11 +1620,6 @@ if input_mode == "Baca File .fm (fmsave)":
                     st.sidebar.warning("Tidak ada file `.fm` di dalam folder tersebut.")
             else:
                 st.sidebar.warning("File atau folder tidak ditemukan di path tersebut. Pastikan path sudah benar.")
-        elif uploaded_fm is not None:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".fm") as tmp:
-                tmp.write(uploaded_fm.read())
-                temp_file_path = tmp.name
-                target_path = temp_file_path
 
         if target_path:
             try:
@@ -1625,9 +1635,6 @@ if input_mode == "Baca File .fm (fmsave)":
                     club_label = selected_club
             except Exception as exc:
                 st.sidebar.error(f"Gagal membaca file save: {exc}")
-            finally:
-                if temp_file_path and os.path.exists(temp_file_path):
-                    os.remove(temp_file_path)
 
 elif input_mode == "Upload CSV (fmsave export)":
     st.sidebar.code(
