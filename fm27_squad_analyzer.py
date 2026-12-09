@@ -2121,21 +2121,48 @@ with tab_roles:
             fig_radar.update_layout(margin=dict(l=76, r=76, t=54, b=82))
             st.plotly_chart(fig_radar, width="stretch", config=PLOTLY_CONFIG)
 
-            # Tabel angka atribut tepat di bawah radar agar langsung terbaca tanpa perlu hover
-            cmp_df = pd.DataFrame(cmp_table_data)
+            # Tabel perbandingan HTML ringkas & responsif agar semua kolom angka selalu tampil di HP maupun PC
+            header_cells = ["<th style='text-align:left;padding:8px 10px;'>Atribut</th>"]
+            for idx, pname in enumerate(compared):
+                color = radar_palette[idx % len(radar_palette)]
+                short_p = pname.split()[-1] if len(pname) > 12 else pname
+                header_cells.append(
+                    f"<th style='text-align:center;padding:8px 6px;color:{color};'>{short_p}</th>"
+                )
             if len(compared) >= 2:
-                winners: list[str] = []
-                for i_row in range(len(cmp_df)):
-                    scores = {p: int(cmp_df.loc[i_row, p]) for p in compared}
-                    max_v = max(scores.values())
+                header_cells.append("<th style='text-align:right;padding:8px 10px;'>Unggul</th>")
+
+            body_rows: list[str] = []
+            for i_attr, attr in enumerate(role_attrs):
+                attr_title = attr.replace("_", " ").title()
+                scores = {p: player_vals_map[p][i_attr] for p in compared}
+                max_v = max(scores.values())
+                cells = [f"<td style='padding:7px 10px;text-align:left;'>{attr_title}</td>"]
+                for idx, pname in enumerate(compared):
+                    val = scores[pname]
+                    color = radar_palette[idx % len(radar_palette)]
+                    style = f"font-weight:700;color:{color};" if (len(compared) >= 2 and val == max_v) else "opacity:0.88;"
+                    cells.append(f"<td style='padding:7px 6px;text-align:center;{style}'>{val}</td>")
+                if len(compared) >= 2:
                     top_ps = [p.split()[-1] for p, v in scores.items() if v == max_v]
-                    winners.append("Seri" if len(top_ps) > 1 else f"🏆 {top_ps[0]}")
-                cmp_df["Unggul"] = winners
-            st.dataframe(
-                cmp_df,
-                width="stretch",
-                hide_index=True,
-                key=f"radar_cmp_{selected_role}_{'_'.join(compared)}",
+                    win_txt = "Seri" if len(top_ps) > 1 else f"🏆 {top_ps[0]}"
+                    cells.append(f"<td style='padding:7px 10px;text-align:right;white-space:nowrap;'>{win_txt}</td>")
+                body_rows.append(
+                    f"<tr style='border-top:1px solid rgba(148,163,184,0.16);'>{''.join(cells)}</tr>"
+                )
+
+            st.markdown(
+                f"""
+                <div style="overflow-x:auto;border:1px solid rgba(148,163,184,0.22);border-radius:10px;background:rgba(148,163,184,0.05);margin-top:0.25rem;">
+                    <table style="width:100%;border-collapse:collapse;font-size:0.86rem;">
+                        <thead>
+                            <tr style="background:rgba(148,163,184,0.10);">{''.join(header_cells)}</tr>
+                        </thead>
+                        <tbody>{''.join(body_rows)}</tbody>
+                    </table>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
         else:
             st.info("Pilih minimal 1 pemain (dan pastikan kolom atribut tersedia) untuk melihat radar.")
