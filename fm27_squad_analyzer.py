@@ -1207,9 +1207,48 @@ def build_demo_season_stats() -> pd.DataFrame:
     return pd.DataFrame(demo_stats).sort_values("avg_rating", ascending=False).reset_index(drop=True)
 
 
+FM_COMPETITION_DB_NAMES: dict[int, str] = {
+    11: "Premier League",
+    12: "EFL Championship",
+    13: "EFL League One",
+    14: "EFL League Two",
+    16: "Ligue 1",
+    22: "Bundesliga",
+    29: "Eredivisie",
+    32: "Serie A",
+    60: "Liga Portugal",
+    67: "La Liga",
+    104551: "Friendly Match",
+    1301394: "UEFA Champions League",
+    1301396: "UEFA Europa League",
+    1301397: "UEFA Super Cup",
+    1301426: "FA Cup",
+    1301427: "Carabao Cup",
+    1301428: "FA Community Shield",
+    1301429: "EFL Trophy",
+    2000018094: "UEFA Conference League",
+}
+
+
+def _resolve_competition_name(comp_id: Any, comp_name: Any, comp_db_map: dict[int, tuple[int | None, str | None]]) -> str:
+    """Resolve nama kompetisi dari fmsave (nama langsung, tabel competitions, atau database_id FM)."""
+    if comp_name:
+        return str(comp_name)
+    if comp_id is None:
+        return "Friendly Match"
+    db_id, c_name = comp_db_map.get(int(comp_id), (None, None))
+    if c_name:
+        return str(c_name)
+    if db_id is None:
+        return "Friendly Match"
+    if db_id in FM_COMPETITION_DB_NAMES:
+        return FM_COMPETITION_DB_NAMES[db_id]
+    return f"Kompetisi #{db_id}"
+
+
 @st.cache_data(show_spinner=False)
 def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None) -> dict[str, Any]:
-    """Baca klasemen liga, jadwal berikutnya, hasil terakhir klub, dan daftar klub dari file .fm."""
+    """Baca klasemen liga lengkap (termasuk tim 0 poin dari jadwal), jadwal, hasil, dan nama kompetisi."""
     empty_res: dict[str, Any] = {
         "game_date": None,
         "league_name": "",
@@ -1224,10 +1263,16 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
     with fmsave.open(save_path) as career_save:
         info = career_save.info
         game_date = _safe_getattr(info, "game_date")
+        comp_db_map: dict[int, tuple[int | None, str | None]] = {
+            int(_safe_getattr(c, "id")): (_safe_getattr(c, "database_id"), _safe_getattr(c, "name"))
+            for c in career_save.competitions()
+            if _safe_getattr(c, "id") is not None
+        }
 
-        # 1. Klasemen liga yang berisi klub kita (tim utama)
+        # 1. Identifikasi liga utama klub dari league_tables()
         league_name = ""
-        league_rows: list[dict[str, Any]] = []
+        main_comp_id: int | None = None
+        league_rows_by_uid: dict[int, dict[str, Any]] = {}
         club_map: dict[str, int] = {}
 
         for tbl in career_save.league_tables():
@@ -1236,20 +1281,22 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                 _safe_getattr(r, "club_uid") == club_uid and _safe_getattr(r, "team_slot") in (0, None)
                 for r in rows_in_tbl
             )
-            if has_club and not league_rows:
-                league_name = str(_safe_getattr(tbl, "competition_name") or "Liga Utama")
+            if has_club and main_comp_id is None:
+                main_comp_id = _safe_getattr(tbl, "competition_id")
+                league_name = _resolve_competition_name(
+                    main_comp_id, _safe_getattr(tbl, "competition_name"), comp_db_map
+                )
                 for r in rows_in_tbl:
                     c_uid = _safe_getattr(r, "club_uid")
                     c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
                     gf = int(_safe_getattr(r, "goals_for", 0) or 0)
                     ga = int(_safe_getattr(r, "goals_against", 0) or 0)
-                    if c_uid is not None and c_uid != club_uid:
-                        club_map[c_name] = int(c_uid)
-                    league_rows.append(
-                        {
-                            "pos": int(_safe_getattr(r, "position", 0) or 0),
+                    if c_uid is not None:
+                        if c_uid != club_uid:
+                            club_map[c_name] = int(c_uid)
+                        league_rows_by_uid[int(c_uid)] = {
                             "club": c_name,
-                            "club_uid": c_uid,
+                            "club_uid": int(c_uid),
                             "played": int(_safe_getattr(r, "played", 0) or 0),
                             "won": int(_safe_getattr(r, "won", 0) or 0),
                             "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
@@ -1259,13 +1306,94 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                             "gd": gf - ga,
                             "points": int(_safe_getattr(r, "points", 0) or 0),
                         }
-                    )
 
-        # 2. Jadwal pertandingan klub kita (upcoming & recent)
+        # 2. Baca semua fixtures: untuk jadwal klub kita & melengkapi klasemen liga (posisi 12-20 yang belum ada di league_tables)
+        all_fixtures = list(career_save.fixtures())
+
+        # Tentukan season_start_year musim berjalan untuk liga utama
+        current_season_year: int | None = None
+        if main_comp_id is not None:
+            season_years = [
+                int(_safe_getattr(fx, "season_start_year"))
+                for fx in all_fixtures
+                if _safe_getattr(fx, "competition_id") == main_comp_id
+                and _safe_getattr(fx, "season_start_year") is not None
+            ]
+            if season_years:
+                current_season_year = max(season_years)
+            elif game_date is not None:
+                current_season_year = game_date.year if game_date.month >= 7 else game_date.year - 1
+
+        # Bangun statistik lengkap musim berjalan dari fixtures liga utama untuk melengkapi tim yang hilang (misal tim 0 poin)
+        fx_standings: dict[int, dict[str, Any]] = {}
+        if main_comp_id is not None:
+            for fx in all_fixtures:
+                if _safe_getattr(fx, "competition_id") != main_comp_id:
+                    continue
+                fx_sy = _safe_getattr(fx, "season_start_year")
+                if current_season_year is not None and fx_sy is not None and int(fx_sy) != current_season_year:
+                    continue
+                h_uid = _safe_getattr(fx, "home_club_uid")
+                a_uid = _safe_getattr(fx, "away_club_uid")
+                h_name = str(_safe_getattr(fx, "home_club_name") or f"Club {h_uid}")
+                a_name = str(_safe_getattr(fx, "away_club_name") or f"Club {a_uid}")
+                if h_uid is None or a_uid is None:
+                    continue
+                for uid_k, nm_k in [(int(h_uid), h_name), (int(a_uid), a_name)]:
+                    if uid_k not in fx_standings:
+                        fx_standings[uid_k] = {
+                            "club": nm_k,
+                            "club_uid": uid_k,
+                            "played": 0,
+                            "won": 0,
+                            "drawn": 0,
+                            "lost": 0,
+                            "gf": 0,
+                            "ga": 0,
+                            "gd": 0,
+                            "points": 0,
+                        }
+                    if uid_k != club_uid:
+                        club_map[nm_k] = uid_k
+                if bool(_safe_getattr(fx, "played", False)):
+                    hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
+                    ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
+                    hs, as_ = fx_standings[int(h_uid)], fx_standings[int(a_uid)]
+                    hs["played"] += 1
+                    as_["played"] += 1
+                    hs["gf"] += hg
+                    hs["ga"] += ag
+                    as_["gf"] += ag
+                    as_["ga"] += hg
+                    if hg > ag:
+                        hs["won"] += 1
+                        hs["points"] += 3
+                        as_["lost"] += 1
+                    elif hg < ag:
+                        as_["won"] += 1
+                        as_["points"] += 3
+                        hs["lost"] += 1
+                    else:
+                        hs["drawn"] += 1
+                        as_["drawn"] += 1
+                        hs["points"] += 1
+                        as_["points"] += 1
+                    hs["gd"] = hs["gf"] - hs["ga"]
+                    as_["gd"] = as_["gf"] - as_["ga"]
+
+        # Gabungkan league_tables() dengan tim musim berjalan dari fixtures (agar lengkap 20 klub!)
+        merged_league: dict[int, dict[str, Any]] = {}
+        for uid_k, row_fx in fx_standings.items():
+            merged_league[uid_k] = league_rows_by_uid.get(uid_k, row_fx)
+        for uid_k, row_lt in league_rows_by_uid.items():
+            if uid_k not in merged_league:
+                merged_league[uid_k] = row_lt
+
+        # 3. Jadwal & hasil tim utama klub kita (termasuk Premier League, UCL, FA Cup, Carabao Cup, Friendly)
         upcoming_rows: list[dict[str, Any]] = []
         recent_rows: list[dict[str, Any]] = []
 
-        for fx in career_save.fixtures():
+        for fx in all_fixtures:
             h_uid = _safe_getattr(fx, "home_club_uid")
             a_uid = _safe_getattr(fx, "away_club_uid")
             h_slot = _safe_getattr(fx, "home_team_slot")
@@ -1277,7 +1405,9 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                 continue
 
             fx_date = _safe_getattr(fx, "date")
-            comp = str(_safe_getattr(fx, "competition_name") or "Kompetisi")
+            comp = _resolve_competition_name(
+                _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
+            )
             opp_uid = a_uid if is_home else h_uid
             opp_name = str(
                 (_safe_getattr(fx, "away_club_name") if is_home else _safe_getattr(fx, "home_club_name"))
@@ -1317,14 +1447,23 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                     }
                 )
 
-    league_df = pd.DataFrame(league_rows).sort_values("pos") if league_rows else pd.DataFrame()
+    if merged_league:
+        league_df = (
+            pd.DataFrame(list(merged_league.values()))
+            .sort_values(["points", "gd", "gf", "club"], ascending=[False, False, False, True])
+            .reset_index(drop=True)
+        )
+        league_df.insert(0, "pos", range(1, len(league_df) + 1))
+    else:
+        league_df = pd.DataFrame()
+
     upcoming_df = (
-        pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(10).reset_index(drop=True)
+        pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
         if upcoming_rows
         else pd.DataFrame()
     )
     recent_own_df = (
-        pd.DataFrame(recent_rows).sort_values("_sort_date", ascending=False).drop(columns=["_sort_date"]).head(5).reset_index(drop=True)
+        pd.DataFrame(recent_rows).sort_values("_sort_date", ascending=False).drop(columns=["_sort_date"]).head(10).reset_index(drop=True)
         if recent_rows
         else pd.DataFrame()
     )
@@ -1352,6 +1491,11 @@ def analyze_opponent_from_fmsave(
         return {}
 
     with fmsave.open(save_path) as career_save:
+        comp_db_map: dict[int, tuple[int | None, str | None]] = {
+            int(_safe_getattr(c, "id")): (_safe_getattr(c, "database_id"), _safe_getattr(c, "name"))
+            for c in career_save.competitions()
+            if _safe_getattr(c, "id") is not None
+        }
         # 1. 5 pertandingan terakhir lawan
         opp_matches: list[dict[str, Any]] = []
         opp_name = f"Club {opponent_uid}"
@@ -1379,6 +1523,9 @@ def analyze_opponent_from_fmsave(
             res = "W" if gf > ga else ("D" if gf == ga else "L")
             res_badge = "🟢 W" if res == "W" else ("🟡 D" if res == "D" else "🔴 L")
             vs_name = str((_safe_getattr(fx, "away_club_name") if is_home else _safe_getattr(fx, "home_club_name")) or "Lawan")
+            comp_label = _resolve_competition_name(
+                _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
+            )
             opp_matches.append(
                 {
                     "date": str(_safe_getattr(fx, "date") or ""),
@@ -1390,7 +1537,7 @@ def analyze_opponent_from_fmsave(
                     "_res": res,
                     "_gf": gf,
                     "_ga": ga,
-                    "kompetisi": str(_safe_getattr(fx, "competition_name") or ""),
+                    "kompetisi": comp_label,
                 }
             )
 
@@ -2714,12 +2861,25 @@ with tab_match:
                         },
                     )
             with lc2:
+                all_comp_names = sorted(
+                    set(
+                        (upcoming_df["competition"].tolist() if not upcoming_df.empty else [])
+                        + (recent_own_df["competition"].tolist() if not recent_own_df.empty else [])
+                    )
+                )
+                comp_filter = st.selectbox(
+                    "Filter Kompetisi (Jadwal & Hasil)",
+                    options=["Semua Kompetisi"] + all_comp_names,
+                    key="schedule_comp_filter",
+                )
+
                 st.subheader("📅 Jadwal Pertandingan Berikutnya")
-                if upcoming_df.empty:
-                    st.info("Tidak ada jadwal pertandingan mendatang yang terbaca.")
+                up_view = upcoming_df if comp_filter == "Semua Kompetisi" or upcoming_df.empty else upcoming_df[upcoming_df["competition"] == comp_filter]
+                if up_view.empty:
+                    st.info("Tidak ada jadwal pertandingan mendatang pada kompetisi ini.")
                 else:
                     st.dataframe(
-                        upcoming_df[["date", "venue", "opponent", "competition"]],
+                        up_view[["date", "venue", "opponent", "competition"]],
                         width="stretch",
                         hide_index=True,
                         column_config={
@@ -2730,12 +2890,21 @@ with tab_match:
                         },
                     )
 
-                if not recent_own_df.empty:
-                    st.subheader("🕒 5 Hasil Terakhir Kita")
+                rec_view = recent_own_df if comp_filter == "Semua Kompetisi" or recent_own_df.empty else recent_own_df[recent_own_df["competition"] == comp_filter]
+                if not rec_view.empty:
+                    st.subheader("🕒 Hasil Terakhir Kita")
                     st.dataframe(
-                        recent_own_df[["date", "venue", "opponent", "skor", "hasil", "competition"]],
+                        rec_view[["date", "venue", "opponent", "skor", "hasil", "competition"]],
                         width="stretch",
                         hide_index=True,
+                        column_config={
+                            "date": st.column_config.TextColumn("Tanggal"),
+                            "venue": st.column_config.TextColumn("Venue"),
+                            "opponent": st.column_config.TextColumn("Lawan"),
+                            "skor": st.column_config.TextColumn("Skor"),
+                            "hasil": st.column_config.TextColumn("Hasil"),
+                            "competition": st.column_config.TextColumn("Kompetisi"),
+                        },
                     )
 
 # ------------------------------------------------------------------------------
