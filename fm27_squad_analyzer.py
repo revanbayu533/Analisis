@@ -2070,15 +2070,15 @@ with tab_roles:
                 ]
                 cmp_table_data[pname] = vals
                 color = radar_palette[idx % len(radar_palette)]
-                trace_mode = "lines+markers+text" if len(compared) == 1 else "lines+markers"
+                text_positions = ["top center", "bottom center", "middle right"]
                 fig_radar.add_trace(
                     go.Scatterpolar(
                         r=vals + [vals[0]],
                         theta=[a.replace("_", " ").title() for a in role_attrs] + [role_attrs[0].replace("_", " ").title()],
-                        mode=trace_mode,
-                        text=[str(v) for v in vals] + [""],
-                        textposition="top center",
-                        textfont=dict(size=11, color="#f8fafc"),
+                        mode="lines+markers+text",
+                        text=[f"<b>{v}</b>" for v in vals] + [""],
+                        textposition=text_positions[idx % len(text_positions)],
+                        textfont=dict(size=11, color=color),
                         fill="toself",
                         line=dict(color=color, width=2.2),
                         opacity=0.72,
