@@ -2004,25 +2004,35 @@ if df_squad.empty:
 # Pengaturan Chat AI (Gemini) di Sidebar
 st.sidebar.divider()
 with st.sidebar.expander("🤖 Chat AI Taktik (Gemini)", expanded=False):
-    default_gemini_key = ""
+    server_gemini_key = ""
     try:
-        default_gemini_key = str(st.secrets.get("GEMINI_API_KEY", ""))
+        server_gemini_key = str(st.secrets.get("GEMINI_API_KEY", ""))
     except Exception:
-        default_gemini_key = ""
-    if not default_gemini_key:
-        default_gemini_key = os.environ.get("GEMINI_API_KEY", "")
+        server_gemini_key = ""
+    if not server_gemini_key:
+        server_gemini_key = os.environ.get("GEMINI_API_KEY", "")
 
-    gemini_api_key = st.text_input(
-        "Gemini API Key (opsional)",
-        value=default_gemini_key,
-        type="password",
-        placeholder="AIza...",
-        help="Dapatkan API Key gratis di aistudio.google.com/apikey. Tanpa API Key tetap jalan dalam mode Asisten Lokal.",
-    )
-    if gemini_api_key.strip():
-        st.caption("🟢 Mode AI Penuh (Gemini) aktif.")
+    if server_gemini_key.strip():
+        st.caption("🟢 Mode AI Penuh (Gemini) aktif dari konfigurasi server.")
+        custom_gemini_key = st.text_input(
+            "Override API Key (opsional)",
+            value="",
+            type="password",
+            placeholder="Kosongkan untuk pakai key server",
+        )
+        gemini_api_key = custom_gemini_key.strip() or server_gemini_key.strip()
     else:
-        st.caption("🟡 Mode Asisten Lokal aktif. Isi API Key gratis di [Google AI Studio](https://aistudio.google.com/apikey) untuk Chat AI penuh.")
+        gemini_api_key = st.text_input(
+            "Gemini API Key (opsional)",
+            value="",
+            type="password",
+            placeholder="AIza...",
+            help="Dapatkan API Key gratis di aistudio.google.com/apikey. Tanpa API Key tetap jalan dalam mode Asisten Lokal.",
+        )
+        if gemini_api_key.strip():
+            st.caption("🟢 Mode AI Penuh (Gemini) aktif.")
+        else:
+            st.caption("🟡 Mode Asisten Lokal aktif. Isi API Key gratis di [Google AI Studio](https://aistudio.google.com/apikey) untuk Chat AI penuh.")
 
 # Filter Sidebar
 st.sidebar.divider()
