@@ -1800,7 +1800,11 @@ def _ask_tactical_ai(
     payload = {
         "system_instruction": {"parts": [{"text": context_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.65, "maxOutputTokens": 700},
+        "generationConfig": {
+            "temperature": 0.65,
+            "maxOutputTokens": 1500,
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
     }
 
     last_err = ""
@@ -1813,7 +1817,7 @@ def _ask_tactical_ai(
                 candidates = data.get("candidates") or []
                 if candidates:
                     parts = candidates[0].get("content", {}).get("parts") or []
-                    text = "".join(p.get("text", "") for p in parts).strip()
+                    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
                     if text:
                         return text
             last_err = f"HTTP {resp.status_code}: {resp.text[:180]}"
