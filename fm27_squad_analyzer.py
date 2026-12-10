@@ -3076,10 +3076,12 @@ with tab_match:
                                 _save_ai_chat_store(chat_store)
                                 st.rerun()
 
-                    # Viewer Riwayat Chat AI untuk semua lawan sebelumnya
+                    # Viewer Riwayat Chat AI untuk semua lawan sebelumnya (selalu tampil)
                     saved_matches = [m_id for m_id, msgs in chat_store.items() if msgs]
-                    if saved_matches:
-                        with st.expander(f"🗂️ Riwayat Chat AI Tersimpan ({len(saved_matches)} laga)"):
+                    with st.expander(f"🗂️ Riwayat Chat AI Tersimpan ({len(saved_matches)} laga)"):
+                        if not saved_matches:
+                            st.caption("Belum ada riwayat chat tersimpan. Kirim pertanyaan di atas untuk mulai menyimpan riwayat otomatis.")
+                        else:
                             for m_id in reversed(saved_matches):
                                 msgs = chat_store[m_id]
                                 st.markdown(f"**⚽ {m_id}** ({len(msgs) // 2} tanya-jawab)")
