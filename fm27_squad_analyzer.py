@@ -23,6 +23,7 @@ from typing import Any
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import requests
 import streamlit as st
 
 try:
@@ -1717,6 +1718,111 @@ def analyze_opponent_from_fmsave(
     }
 
 
+def _build_match_ai_context(
+    club_name: str,
+    own_df: pd.DataFrame,
+    opp_name: str,
+    opp_report: dict[str, Any],
+) -> str:
+    """Susun ringkasan data skuad kita & laporan lawan sebagai konteks untuk Chat AI taktik."""
+    top_own = own_df.sort_values("ca", ascending=False)[["name", "position", "age", "ca", "pa"]].head(14)
+    own_players_str = "\n".join(
+        f"- {r['name']} ({r['position']}, {int(r['age'])} thn, CA {int(r['ca'])}, PA {int(r['pa'])})"
+        for _, r in top_own.iterrows()
+    )
+    threats_str = ""
+    if not opp_report["key_threats"].empty:
+        threats_str = "\n".join(
+            f"- {r['name']} ({r['position']}, {int(r['age'])} thn, CA {int(r['ca'])})"
+            for _, r in opp_report["key_threats"].iterrows()
+        )
+    recent_str = ""
+    if not opp_report["recent_df"].empty:
+        recent_str = "\n".join(
+            f"- {r['date']} ({r['venue']} vs {r['lawan']}): {r['skor']} {r['hasil']} [{r['kompetisi']}]"
+            for _, r in opp_report["recent_df"].iterrows()
+        )
+    tactics_str = ", ".join(
+        f"{t['name']} ({t['style']}, {t['mentality']})" for t in opp_report.get("opp_tactics", [])
+    ) or "Tidak terbaca"
+
+    return (
+        f"Kamu adalah Asisten Manajer & Analis Taktik ahli Football Manager 27 (FM27). "
+        f"Jawab dalam bahasa Indonesia yang ringkas, taktis, dan langsung bisa diterapkan di FM27 "
+        f"(sebutkan formasi, role pemain, mentality, dan team/opposition instructions).\n\n"
+        f"KLUB KITA: {club_name} (Rata-rata CA: {own_df['ca'].mean():.1f}, {len(own_df)} pemain)\n"
+        f"Pemain utama kita:\n{own_players_str}\n\n"
+        f"LAWAN: {opp_name} (Rata-rata CA: {opp_report['opp_avg_ca']:.1f})\n"
+        f"Form 5 laga terakhir lawan: {opp_report['form_str']} (Gol {opp_report['gf5']} - Kebobolan {opp_report['ga5']})\n"
+        f"5 pertandingan terakhir lawan:\n{recent_str or '- Tidak ada data'}\n"
+        f"Taktik lawan: {tactics_str}\n"
+        f"Pemain paling berbahaya lawan:\n{threats_str or '- Tidak ada data'}\n"
+        f"Kekuatan lawan: {'; '.join(opp_report['strengths']) or '-'}\n"
+        f"Kelemahan lawan: {'; '.join(opp_report['weaknesses']) or '-'}\n"
+        f"Saran counter awal: {'; '.join(opp_report['counter_tips']) or '-'}\n"
+        f"Saran rotasi: {opp_report['squad_advice']}\n"
+    )
+
+
+def _ask_tactical_ai(
+    question: str,
+    context_prompt: str,
+    history: list[dict[str, str]],
+    api_key: str,
+    opp_report: dict[str, Any],
+) -> str:
+    """Kirim pertanyaan taktik ke Gemini API (atau fallback analisis lokal jika API Key belum diisi)."""
+    if not api_key.strip():
+        # Fallback pintar berbasis data lawan & skuad tanpa API Key
+        q_low = question.lower()
+        lines: list[str] = ["*(Mode Asisten Lokal — masukkan Gemini API Key gratis di sidebar untuk jawaban AI penuh)*\n"]
+        if any(k in q_low for k in ["rotasi", "inti", "cadangan", "starter"]):
+            lines.append(f"**Rekomendasi Skuad:** {opp_report['squad_advice']}")
+        if any(k in q_low for k in ["bahaya", "matikan", "redam", "kunci", "pemain"]):
+            if not opp_report["key_threats"].empty:
+                top_t = opp_report["key_threats"].iloc[0]
+                lines.append(
+                    f"**Pemain Paling Berbahaya:** **{top_t['name']}** ({top_t['position']}, CA {int(top_t['ca'])}). "
+                    f"Gunakan *Opposition Instructions*: **Tight Marking**, **Trigger Press: Always**, dan **Show onto Weaker Foot**."
+                )
+        if opp_report["weaknesses"]:
+            lines.append("**Titik Lemah Lawan:**\n" + "\n".join(f"- {w}" for w in opp_report["weaknesses"][:3]))
+        if opp_report["counter_tips"]:
+            lines.append("**Saran Taktik Counter:**\n" + "\n".join(f"- {t}" for t in opp_report["counter_tips"][:3]))
+        return "\n\n".join(lines)
+
+    contents: list[dict[str, Any]] = []
+    for msg in history[-6:]:
+        role = "user" if msg["role"] == "user" else "model"
+        contents.append({"role": role, "parts": [{"text": msg["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": question}]})
+
+    payload = {
+        "system_instruction": {"parts": [{"text": context_prompt}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.65, "maxOutputTokens": 700},
+    }
+
+    last_err = ""
+    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key.strip()}"
+        try:
+            resp = requests.post(url, json=payload, timeout=25)
+            if resp.status_code == 200:
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts") or []
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                    if text:
+                        return text
+            last_err = f"HTTP {resp.status_code}: {resp.text[:180]}"
+        except Exception as exc:
+            last_err = str(exc)
+
+    return f"Gagal menghubungi Gemini API ({last_err}). Pastikan API Key valid dan koneksi internet aktif."
+
+
 # ==============================================================================
 # SIDEBAR: SUMBER DATA & FILTER
 # ==============================================================================
@@ -1862,6 +1968,29 @@ if df_squad.empty:
         "di sidebar sebelah kiri untuk mulai menganalisis skuad."
     )
     st.stop()
+
+# Pengaturan Chat AI (Gemini) di Sidebar
+st.sidebar.divider()
+with st.sidebar.expander("🤖 Chat AI Taktik (Gemini)", expanded=False):
+    default_gemini_key = ""
+    try:
+        default_gemini_key = str(st.secrets.get("GEMINI_API_KEY", ""))
+    except Exception:
+        default_gemini_key = ""
+    if not default_gemini_key:
+        default_gemini_key = os.environ.get("GEMINI_API_KEY", "")
+
+    gemini_api_key = st.text_input(
+        "Gemini API Key (opsional)",
+        value=default_gemini_key,
+        type="password",
+        placeholder="AIza...",
+        help="Dapatkan API Key gratis di aistudio.google.com/apikey. Tanpa API Key tetap jalan dalam mode Asisten Lokal.",
+    )
+    if gemini_api_key.strip():
+        st.caption("🟢 Mode AI Penuh (Gemini) aktif.")
+    else:
+        st.caption("🟡 Mode Asisten Lokal aktif. Isi API Key gratis di [Google AI Studio](https://aistudio.google.com/apikey) untuk Chat AI penuh.")
 
 # Filter Sidebar
 st.sidebar.divider()
@@ -2844,6 +2973,63 @@ with tab_match:
                                     "pa": st.column_config.ProgressColumn("PA", min_value=0, max_value=200, format="%d"),
                                 },
                             )
+
+                    # Baris 3: Chat AI Asisten Manajer khusus pertandingan ini
+                    st.divider()
+                    st.subheader(f"🤖 Chat AI Asisten Manajer — {club_label} vs {selected_opp_name}")
+                    st.caption(
+                        "Tanyakan strategi counter, opposition instructions, formasi, atau pilihan starter khusus menghadapi lawan ini."
+                    )
+
+                    chat_key = f"ai_chat_{club_label}_{selected_opp_name}"
+                    if chat_key not in st.session_state:
+                        st.session_state[chat_key] = []
+
+                    # Tombol pertanyaan cepat (ramah HP)
+                    quick_prompts = [
+                        f"Taktik & instruksi terbaik untuk mengalahkan {selected_opp_name}?",
+                        f"Bagaimana cara meredam pemain paling berbahaya {selected_opp_name}?",
+                        f"Haruskah pakai Tim Inti atau Tim Rotasi lawan {selected_opp_name}?",
+                        f"Siapa 3 pemain kunci kita yang wajib starter lawan {selected_opp_name}?",
+                    ]
+                    qp_cols = st.columns(2)
+                    clicked_prompt = None
+                    for i_q, qp in enumerate(quick_prompts):
+                        with qp_cols[i_q % 2]:
+                            if st.button(qp, key=f"qp_{chat_key}_{i_q}", width="stretch"):
+                                clicked_prompt = qp
+
+                    # Tampilkan riwayat percakapan
+                    for msg in st.session_state[chat_key]:
+                        with st.chat_message(msg["role"]):
+                            st.markdown(msg["content"])
+
+                    with st.form(key=f"ai_form_{chat_key}", clear_on_submit=True):
+                        f_c1, f_c2 = st.columns([5, 1])
+                        with f_c1:
+                            user_q = st.text_input(
+                                "Tanya Asisten AI...",
+                                placeholder=f"Contoh: Bagaimana cara eksploitasi kelemahan {selected_opp_name}?",
+                                label_visibility="collapsed",
+                            )
+                        with f_c2:
+                            send_clicked = st.form_submit_button("Kirim", width="stretch")
+
+                    final_q = clicked_prompt or (user_q.strip() if send_clicked and user_q.strip() else None)
+                    if final_q:
+                        st.session_state[chat_key].append({"role": "user", "content": final_q})
+                        ctx_prompt = _build_match_ai_context(club_label, df_filtered, selected_opp_name, opp_report)
+                        with st.spinner("Asisten AI sedang menyusun analisis taktik..."):
+                            ai_reply = _ask_tactical_ai(
+                                final_q, ctx_prompt, st.session_state[chat_key][:-1], gemini_api_key, opp_report
+                            )
+                        st.session_state[chat_key].append({"role": "assistant", "content": ai_reply})
+                        st.rerun()
+
+                    if st.session_state[chat_key]:
+                        if st.button("🗑️ Bersihkan Chat", key=f"clear_{chat_key}"):
+                            st.session_state[chat_key] = []
+                            st.rerun()
 
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
