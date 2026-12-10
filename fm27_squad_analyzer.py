@@ -15,9 +15,11 @@ Cara menjalankan di komputer lokal:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -1827,6 +1829,32 @@ def _ask_tactical_ai(
     return f"Gagal menghubungi Gemini API ({last_err}). Pastikan API Key valid dan koneksi internet aktif."
 
 
+AI_CHAT_HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_chat_history.json")
+
+
+def _load_ai_chat_store() -> dict[str, list[dict[str, str]]]:
+    """Muat semua riwayat chat AI tersimpan dari file JSON lokal."""
+    if not os.path.isfile(AI_CHAT_HISTORY_FILE):
+        return {}
+    try:
+        with open(AI_CHAT_HISTORY_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_ai_chat_store(store: dict[str, list[dict[str, str]]]) -> None:
+    """Simpan riwayat chat AI ke file JSON lokal agar tidak hilang saat refresh atau ganti perangkat."""
+    try:
+        with open(AI_CHAT_HISTORY_FILE, "w", encoding="utf-8") as fh:
+            json.dump(store, fh, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 # ==============================================================================
 # SIDEBAR: SUMBER DATA & FILTER
 # ==============================================================================
@@ -2985,9 +3013,11 @@ with tab_match:
                         "Tanyakan strategi counter, opposition instructions, formasi, atau pilihan starter khusus menghadapi lawan ini."
                     )
 
+                    chat_store = _load_ai_chat_store()
+                    match_chat_id = f"{club_label} vs {selected_opp_name}"
                     chat_key = f"ai_chat_{club_label}_{selected_opp_name}"
                     if chat_key not in st.session_state:
-                        st.session_state[chat_key] = []
+                        st.session_state[chat_key] = list(chat_store.get(match_chat_id, []))
 
                     # Tombol pertanyaan cepat (ramah HP)
                     quick_prompts = [
@@ -3003,9 +3033,11 @@ with tab_match:
                             if st.button(qp, key=f"qp_{chat_key}_{i_q}", width="stretch"):
                                 clicked_prompt = qp
 
-                    # Tampilkan riwayat percakapan
+                    # Tampilkan riwayat percakapan laga ini
                     for msg in st.session_state[chat_key]:
                         with st.chat_message(msg["role"]):
+                            if msg.get("time"):
+                                st.caption(msg["time"])
                             st.markdown(msg["content"])
 
                     with st.form(key=f"ai_form_{chat_key}", clear_on_submit=True):
@@ -3021,19 +3053,45 @@ with tab_match:
 
                     final_q = clicked_prompt or (user_q.strip() if send_clicked and user_q.strip() else None)
                     if final_q:
-                        st.session_state[chat_key].append({"role": "user", "content": final_q})
+                        now_str = datetime.now().strftime("%d/%m %H:%M")
+                        st.session_state[chat_key].append({"role": "user", "content": final_q, "time": now_str})
                         ctx_prompt = _build_match_ai_context(club_label, df_filtered, selected_opp_name, opp_report)
                         with st.spinner("Asisten AI sedang menyusun analisis taktik..."):
                             ai_reply = _ask_tactical_ai(
                                 final_q, ctx_prompt, st.session_state[chat_key][:-1], gemini_api_key, opp_report
                             )
-                        st.session_state[chat_key].append({"role": "assistant", "content": ai_reply})
+                        st.session_state[chat_key].append({"role": "assistant", "content": ai_reply, "time": now_str})
+                        chat_store[match_chat_id] = st.session_state[chat_key]
+                        _save_ai_chat_store(chat_store)
                         st.rerun()
 
-                    if st.session_state[chat_key]:
-                        if st.button("🗑️ Bersihkan Chat", key=f"clear_{chat_key}"):
-                            st.session_state[chat_key] = []
-                            st.rerun()
+                    act_c1, act_c2 = st.columns([1, 2])
+                    with act_c1:
+                        if st.session_state[chat_key]:
+                            if st.button("🗑️ Hapus Chat Laga Ini", key=f"clear_{chat_key}"):
+                                st.session_state[chat_key] = []
+                                chat_store.pop(match_chat_id, None)
+                                _save_ai_chat_store(chat_store)
+                                st.rerun()
+
+                    # Viewer Riwayat Chat AI untuk semua lawan sebelumnya
+                    saved_matches = [m_id for m_id, msgs in chat_store.items() if msgs]
+                    if saved_matches:
+                        with st.expander(f"🗂️ Riwayat Chat AI Tersimpan ({len(saved_matches)} laga)"):
+                            for m_id in reversed(saved_matches):
+                                msgs = chat_store[m_id]
+                                st.markdown(f"**⚽ {m_id}** ({len(msgs) // 2} tanya-jawab)")
+                                for m in msgs:
+                                    role_lbl = "Kamu" if m["role"] == "user" else "🤖 Asisten AI"
+                                    ts_lbl = f" • {m['time']}" if m.get("time") else ""
+                                    st.markdown(f"**{role_lbl}{ts_lbl}:** {m['content']}")
+                                st.divider()
+                            if st.button("🗑️ Hapus Semua Riwayat Chat", key=f"clear_all_hist_{chat_key}"):
+                                for m_id in saved_matches:
+                                    chat_store.pop(m_id, None)
+                                _save_ai_chat_store(chat_store)
+                                st.session_state[chat_key] = []
+                                st.rerun()
 
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
