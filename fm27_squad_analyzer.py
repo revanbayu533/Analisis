@@ -1707,6 +1707,7 @@ def analyze_opponent_from_fmsave(
         "opponent_name": opp_name,
         "opp_avg_ca": round(opp_avg_ca, 1),
         "opp_line_ca": opp_line_ca,
+        "opp_squad_df": opp_squad_df,
         "form_str": form_str,
         "gf5": gf5,
         "ga5": ga5,
@@ -1718,6 +1719,198 @@ def analyze_opponent_from_fmsave(
         "squad_advice": squad_advice,
         "opp_tactics": opp_tactics,
     }
+
+
+FORMATION_TACTICAL_EDGE: dict[tuple[str, str], tuple[float, str]] = {
+    ("4-3-3 DM Wide", "4-4-2"): (3.0, "3 gelandang 4-3-3 unggul jumlah (3 vs 2) di lini tengah atas 4-4-2."),
+    ("4-3-3 DM Wide", "3-5-2"): (2.5, "Winger lebar 4-3-3 efektif mengeksploitasi ruang di belakang wing-back 3-5-2."),
+    ("4-3-3 DM Wide", "3-4-2-1"): (2.0, "Sayap 4-3-3 bisa memaksa wing-back 3-4-2-1 bertahan lebih dalam."),
+    ("4-2-3-1 DM AM Wide", "4-3-3 DM Wide"): (2.0, "Double pivot + AMC 4-2-3-1 efektif menekan DM tunggal 4-3-3 di half-space."),
+    ("4-2-3-1 DM AM Wide", "4-4-2"): (3.0, "AMC bebas di ruang antar-lini 4-4-2 dan unggul kontrol tengah."),
+    ("4-2-3-1 DM AM Wide", "3-4-2-1"): (1.5, "Winger 4-2-3-1 meregangkan 3 bek lawan, meski perlu waspada dua AMC lawan."),
+    ("3-4-2-1", "4-2-3-1 DM AM Wide"): (2.0, "Dua AMC 3-4-2-1 menciptakan overload di half-space depan 4 bek."),
+    ("3-4-2-1", "4-4-2"): (3.5, "3 bek mengunci 2 striker lawan sementara dua AMC mendominasi ruang antar-lini."),
+    ("3-5-2", "4-4-2"): (3.0, "3 gelandang sentral 3-5-2 mendominasi penguasaan bola lawan 2 CM 4-4-2."),
+    ("3-5-2", "4-2-3-1 DM AM Wide"): (1.5, "2 striker 3-5-2 langsung menguji 2 bek tengah lawan secara konsisten."),
+    ("4-4-2", "3-4-2-1"): (1.5, "Dua penyerang + dua sayap 4-4-2 cepat menghukum transisi 3-4-2-1 lewat sisi lebar."),
+}
+
+
+def _pick_best_formation_for_df(df: pd.DataFrame) -> str:
+    """Pilih formasi terbaik untuk sebuah skuad berdasarkan skor Best XI."""
+    best_f = "4-3-3 DM Wide"
+    best_s = -1.0
+    for fname in FORMATIONS:
+        _, ca_t, nat_t = select_best_xi(df, fname)
+        sc = (ca_t / 200.0) * 65.0 + (nat_t / 11.0) * 35.0
+        if sc > best_s:
+            best_s = sc
+            best_f = fname
+    return best_f
+
+
+def evaluate_formation_duel(
+    own_xi: pd.DataFrame,
+    own_form: str,
+    opp_xi: pd.DataFrame,
+    opp_form: str,
+    own_name: str,
+    opp_name: str,
+) -> dict[str, Any]:
+    """Bandingkan 2 formasi & Starting XI secara head-to-head untuk memprediksi keunggulan taktis."""
+    def _sector_ca(xi: pd.DataFrame, slots_prefix: tuple[str, ...]) -> float:
+        if xi.empty:
+            return 0.0
+        sub = xi[xi["slot"].astype(str).str.startswith(slots_prefix)]
+        return float(sub["ca"].mean()) if not sub.empty else float(xi["ca"].mean())
+
+    own_att = _sector_ca(own_xi, ("ST", "AM"))
+    own_mid = _sector_ca(own_xi, ("DM", "MC", "ML", "MR", "WB"))
+    own_def = _sector_ca(own_xi, ("GK", "D"))
+
+    opp_att = _sector_ca(opp_xi, ("ST", "AM"))
+    opp_mid = _sector_ca(opp_xi, ("DM", "MC", "ML", "MR", "WB"))
+    opp_def = _sector_ca(opp_xi, ("GK", "D"))
+
+    own_avg = float(own_xi["ca"].mean()) if not own_xi.empty else 0.0
+    opp_avg = float(opp_xi["ca"].mean()) if not opp_xi.empty else 0.0
+
+    # Bonus taktis antar formasi
+    if own_form == opp_form:
+        tac_bonus, tac_note = 0.0, f"Kedua tim memakai formasi identik ({own_form}) — duel akan ditentukan kualitas individu & instruksi."
+    elif (own_form, opp_form) in FORMATION_TACTICAL_EDGE:
+        tac_bonus, tac_note = FORMATION_TACTICAL_EDGE[(own_form, opp_form)]
+    elif (opp_form, own_form) in FORMATION_TACTICAL_EDGE:
+        rev_b, rev_note = FORMATION_TACTICAL_EDGE[(opp_form, own_form)]
+        tac_bonus, tac_note = -rev_b, f"Waspada: {rev_note}"
+    else:
+        tac_bonus, tac_note = 0.0, f"Matchup {own_form} vs {opp_form} relatif berimbang secara struktur."
+
+    # Skor keunggulan (CA XI + 3 duel sektor + bonus taktis)
+    duel_att = round(own_att - opp_def, 1)
+    duel_mid = round(own_mid - opp_mid, 1)
+    duel_def = round(own_def - opp_att, 1)
+
+    raw_edge = (own_avg - opp_avg) * 0.55 + (duel_att + duel_mid + duel_def) * 0.15 + tac_bonus
+    own_pct = int(round(max(18.0, min(82.0, 50.0 + raw_edge * 1.45))))
+    opp_pct = 100 - own_pct
+
+    if own_pct >= 56:
+        verdict = f"🟢 {own_name} Unggul ({own_pct}% vs {opp_pct}%)"
+    elif opp_pct >= 56:
+        verdict = f"🔴 {opp_name} Unggul ({opp_pct}% vs {own_pct}%)"
+    else:
+        verdict = f"🟡 Duel Sangat Ketat ({own_pct}% vs {opp_pct}%)"
+
+    def _duel_status(diff: float) -> str:
+        if diff >= 4:
+            return f"🟢 {own_name} (+{diff:.0f})"
+        if diff <= -4:
+            return f"🔴 {opp_name} ({diff:.0f})"
+        return f"🟡 Seimbang ({diff:+.0f})"
+
+    return {
+        "own_pct": own_pct,
+        "opp_pct": opp_pct,
+        "own_avg_ca": round(own_avg, 1),
+        "opp_avg_ca": round(opp_avg, 1),
+        "verdict": verdict,
+        "tac_note": tac_note,
+        "sectors": [
+            {"Duel Sektor": f"⚔️ Serangan {own_name} vs Pertahanan {opp_name}", "Kita": round(own_att, 1), "Lawan": round(opp_def, 1), "Unggul": _duel_status(duel_att)},
+            {"Duel Sektor": "⚙️ Pertarungan Lini Tengah", "Kita": round(own_mid, 1), "Lawan": round(opp_mid, 1), "Unggul": _duel_status(duel_mid)},
+            {"Duel Sektor": f"🛡️ Pertahanan {own_name} vs Serangan {opp_name}", "Kita": round(own_def, 1), "Lawan": round(opp_att, 1), "Unggul": _duel_status(duel_def)},
+        ],
+    }
+
+
+def build_duel_pitch_figure(
+    own_xi: pd.DataFrame,
+    own_name: str,
+    own_form: str,
+    opp_xi: pd.DataFrame,
+    opp_name: str,
+    opp_form: str,
+) -> go.Figure:
+    """Gambar 1 lapangan penuh menampilkan duel 2 formasi: Tim Kita (bawah, hijau) vs Lawan (atas, merah)."""
+    fig = go.Figure()
+
+    line_style = dict(color="rgba(255, 255, 255, 0.30)", width=1.4)
+    shapes = [
+        dict(type="rect", x0=3, y0=2, x1=97, y1=98, line=line_style, fillcolor="rgba(16, 185, 129, 0.08)"),
+        dict(type="line", x0=3, y0=50, x1=97, y1=50, line=line_style),
+        dict(type="circle", x0=38, y0=42, x1=62, y1=58, line=line_style),
+        dict(type="rect", x0=22, y0=2, x1=78, y1=15, line=line_style),
+        dict(type="rect", x0=22, y0=85, x1=78, y1=98, line=line_style),
+    ]
+
+    # Tim Kita di separuh bawah (y: 6..45)
+    if not own_xi.empty:
+        own_y = 4.0 + (own_xi["y"] / 100.0) * 44.0
+        own_labels = [
+            f"<b>{(str(r['name']).split()[-1][:8] + '…' if len(str(r['name']).split()[-1]) > 9 else str(r['name']).split()[-1])}</b><br><span style='font-size:9px'>{r['ca']}</span>"
+            for _, r in own_xi.iterrows()
+        ]
+        own_hover = [
+            f"<b>{r['name']} ({own_name})</b><br>Slot: {r['slot']} ({r['role']})<br>Posisi: {r['position']}<br>CA: {r['ca']} / PA: {r['pa']}"
+            for _, r in own_xi.iterrows()
+        ]
+        fig.add_trace(
+            go.Scatter(
+                x=own_xi["x"],
+                y=own_y,
+                mode="markers+text",
+                marker=dict(size=18, color="#10b981", line=dict(width=1.8, color="#f8fafc")),
+                text=own_labels,
+                textposition="bottom center",
+                textfont=dict(size=9, color="#d1fae5"),
+                hovertext=own_hover,
+                hoverinfo="text",
+                name=f"{own_name} ({own_form})",
+            )
+        )
+
+    # Tim Lawan di separuh atas (y: 96..55, x dicerminkan agar sayap kiri vs bek kanan berhadapan)
+    if not opp_xi.empty:
+        opp_x = 100.0 - opp_xi["x"]
+        opp_y = 96.0 - (opp_xi["y"] / 100.0) * 44.0
+        opp_labels = [
+            f"<b>{(str(r['name']).split()[-1][:8] + '…' if len(str(r['name']).split()[-1]) > 9 else str(r['name']).split()[-1])}</b><br><span style='font-size:9px'>{r['ca']}</span>"
+            for _, r in opp_xi.iterrows()
+        ]
+        opp_hover = [
+            f"<b>{r['name']} ({opp_name})</b><br>Slot: {r['slot']} ({r['role']})<br>Posisi: {r['position']}<br>CA: {r['ca']} / PA: {r['pa']}"
+            for _, r in opp_xi.iterrows()
+        ]
+        fig.add_trace(
+            go.Scatter(
+                x=opp_x,
+                y=opp_y,
+                mode="markers+text",
+                marker=dict(size=18, color="#f43f5e", line=dict(width=1.8, color="#f8fafc")),
+                text=opp_labels,
+                textposition="top center",
+                textfont=dict(size=9, color="#ffe4e6"),
+                hovertext=opp_hover,
+                hoverinfo="text",
+                name=f"{opp_name} ({opp_form})",
+            )
+        )
+
+    fig.update_layout(
+        title=dict(text=f"⚔️ Duel Formasi: {own_name} vs {opp_name}", x=0.0, xanchor="left", font=dict(size=15)),
+        shapes=shapes,
+        dragmode=False,
+        xaxis=dict(range=[0, 100], visible=False, fixedrange=True),
+        yaxis=dict(range=[-2, 103], visible=False, fixedrange=True),
+        height=640,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=8, r=8, t=46, b=56),
+        legend=dict(orientation="h", yanchor="top", y=-0.04, xanchor="center", x=0.5, itemclick=False, itemdoubleclick=False),
+        hoverlabel=dict(bgcolor="#0f172a", font_color="#f8fafc", bordercolor="#334155"),
+    )
+    return fig
 
 
 def _build_match_ai_context(
@@ -3007,6 +3200,91 @@ with tab_match:
                                     "pa": st.column_config.ProgressColumn("PA", min_value=0, max_value=200, format="%d"),
                                 },
                             )
+
+                    # Baris 2.5: Duel 2 Formasi Head-to-Head (Kita vs Lawan)
+                    opp_squad_full = opp_report.get("opp_squad_df", pd.DataFrame())
+                    if not opp_squad_full.empty:
+                        st.divider()
+                        st.subheader(f"⚔️ Simulasi Duel 2 Formasi — {club_label} vs {selected_opp_name}")
+                        default_own_f = _pick_best_formation_for_df(df_filtered)
+                        default_opp_f = _pick_best_formation_for_df(opp_squad_full)
+
+                        df_c1, df_c2 = st.columns(2)
+                        with df_c1:
+                            duel_own_form = st.selectbox(
+                                f"Formasi {club_label} (Kita)",
+                                options=list(FORMATIONS.keys()),
+                                index=list(FORMATIONS.keys()).index(default_own_f),
+                                key=f"duel_own_f_{selected_opp_name}",
+                            )
+                        with df_c2:
+                            duel_opp_form = st.selectbox(
+                                f"Formasi {selected_opp_name} (Lawan)",
+                                options=list(FORMATIONS.keys()),
+                                index=list(FORMATIONS.keys()).index(default_opp_f),
+                                key=f"duel_opp_f_{selected_opp_name}",
+                            )
+
+                        duel_own_xi, _, _ = select_best_xi(df_filtered, duel_own_form)
+                        duel_opp_xi, _, _ = select_best_xi(opp_squad_full, duel_opp_form)
+                        duel_res = evaluate_formation_duel(
+                            duel_own_xi, duel_own_form, duel_opp_xi, duel_opp_form, club_label, selected_opp_name
+                        )
+
+                        # Kartu Prediksi & Visual Bar Persentase Keunggulan
+                        st.markdown(
+                            f"""
+                            <div class="fm-card">
+                                <div class="fm-card-label">🏆 Prediksi Keunggulan Pertandingan ({duel_own_form} vs {duel_opp_form})</div>
+                                <div class="fm-card-value">{duel_res['verdict']}</div>
+                                <div class="fm-card-sub">
+                                    Rata-rata CA Starting XI: <b>{club_label} {duel_res['own_avg_ca']}</b> vs <b>{selected_opp_name} {duel_res['opp_avg_ca']}</b><br/>
+                                    {duel_res['tac_note']}
+                                </div>
+                                <div style="margin-top:0.65rem;display:flex;height:14px;border-radius:999px;overflow:hidden;border:1px solid rgba(148,163,184,0.28);">
+                                    <div style="width:{duel_res['own_pct']}%;background:#10b981;"></div>
+                                    <div style="width:{duel_res['opp_pct']}%;background:#f43f5e;"></div>
+                                </div>
+                                <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-top:0.25rem;opacity:0.9;">
+                                    <span style="color:#34d399;font-weight:700;">{club_label} {duel_res['own_pct']}%</span>
+                                    <span style="color:#fb7185;font-weight:700;">{duel_res['opp_pct']}% {selected_opp_name}</span>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+                        dp_col1, dp_col2 = st.columns([3, 2])
+                        with dp_col1:
+                            fig_duel = build_duel_pitch_figure(
+                                duel_own_xi, club_label, duel_own_form, duel_opp_xi, selected_opp_name, duel_opp_form
+                            )
+                            st.plotly_chart(fig_duel, width="stretch", config=PLOTLY_CONFIG)
+                        with dp_col2:
+                            st.subheader("⚔️ Duel Kunci per Sektor")
+                            st.dataframe(
+                                pd.DataFrame(duel_res["sectors"]),
+                                width="stretch",
+                                hide_index=True,
+                                column_config={
+                                    "Duel Sektor": st.column_config.TextColumn("Sektor"),
+                                    "Kita": st.column_config.NumberColumn(club_label, format="%.1f"),
+                                    "Lawan": st.column_config.NumberColumn(selected_opp_name, format="%.1f"),
+                                    "Unggul": st.column_config.TextColumn("Unggul"),
+                                },
+                            )
+                            with st.expander(f"📋 Susunan XI {selected_opp_name} ({duel_opp_form})"):
+                                st.dataframe(
+                                    duel_opp_xi[["slot", "name", "position", "ca"]],
+                                    width="stretch",
+                                    hide_index=True,
+                                    column_config={
+                                        "slot": st.column_config.TextColumn("Slot"),
+                                        "name": st.column_config.TextColumn("Pemain Lawan"),
+                                        "position": st.column_config.TextColumn("Posisi"),
+                                        "ca": st.column_config.ProgressColumn("CA", min_value=0, max_value=200, format="%d"),
+                                    },
+                                )
 
                     # Baris 3: Chat AI Asisten Manajer khusus pertandingan ini
                     st.divider()
