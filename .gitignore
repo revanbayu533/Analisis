@@ -4,5 +4,6 @@ __pycache__/
 .venv/
 venv/
 *.fm
+.streamlit/secrets.toml
 .DS_Store
 Thumbs.db

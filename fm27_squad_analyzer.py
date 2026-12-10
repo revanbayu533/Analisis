@@ -1804,7 +1804,7 @@ def _ask_tactical_ai(
     }
 
     last_err = ""
-    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    for model_name in ("gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-flash-latest"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key.strip()}"
         try:
             resp = requests.post(url, json=payload, timeout=25)
