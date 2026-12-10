@@ -2001,38 +2001,30 @@ if df_squad.empty:
     )
     st.stop()
 
-# Pengaturan Chat AI (Gemini) di Sidebar
-st.sidebar.divider()
-with st.sidebar.expander("🤖 Chat AI Taktik (Gemini)", expanded=False):
+# Pengaturan Chat AI (Gemini) — otomatis dari secrets/env tanpa tampilkan input di sidebar
+server_gemini_key = ""
+try:
+    server_gemini_key = str(st.secrets.get("GEMINI_API_KEY", ""))
+except Exception:
     server_gemini_key = ""
-    try:
-        server_gemini_key = str(st.secrets.get("GEMINI_API_KEY", ""))
-    except Exception:
-        server_gemini_key = ""
-    if not server_gemini_key:
-        server_gemini_key = os.environ.get("GEMINI_API_KEY", "")
+if not server_gemini_key:
+    server_gemini_key = os.environ.get("GEMINI_API_KEY", "")
 
-    if server_gemini_key.strip():
-        st.caption("🟢 Mode AI Penuh (Gemini) aktif dari konfigurasi server.")
-        custom_gemini_key = st.text_input(
-            "Override API Key (opsional)",
-            value="",
-            type="password",
-            placeholder="Kosongkan untuk pakai key server",
-        )
-        gemini_api_key = custom_gemini_key.strip() or server_gemini_key.strip()
-    else:
+gemini_api_key = server_gemini_key.strip()
+if not gemini_api_key:
+    st.sidebar.divider()
+    with st.sidebar.expander("🤖 Chat AI Taktik (Gemini)", expanded=False):
         gemini_api_key = st.text_input(
             "Gemini API Key (opsional)",
             value="",
             type="password",
             placeholder="AIza...",
             help="Dapatkan API Key gratis di aistudio.google.com/apikey. Tanpa API Key tetap jalan dalam mode Asisten Lokal.",
-        )
-        if gemini_api_key.strip():
+        ).strip()
+        if gemini_api_key:
             st.caption("🟢 Mode AI Penuh (Gemini) aktif.")
         else:
-            st.caption("🟡 Mode Asisten Lokal aktif. Isi API Key gratis di [Google AI Studio](https://aistudio.google.com/apikey) untuk Chat AI penuh.")
+            st.caption("🟡 Mode Asisten Lokal aktif.")
 
 # Filter Sidebar
 st.sidebar.divider()
