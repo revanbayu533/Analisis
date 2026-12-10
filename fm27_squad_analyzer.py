@@ -40,7 +40,7 @@ except ImportError:
 # KONFIGURASI HALAMAN
 # ==============================================================================
 st.set_page_config(
-    page_title="FM27 Squad Analyzer • fmsave",
+    page_title="FM27 Squad Analyzer",
     page_icon="⚽",
     layout="wide",
     initial_sidebar_state="auto",
@@ -49,73 +49,113 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    html, body, [class*="css"] {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-variant-numeric: tabular-nums;
+    }
+    .block-container {
+        padding-top: 1.4rem;
+        padding-bottom: 2.5rem;
+        max-width: 1440px;
+    }
+    h1, h2, h3 {
+        letter-spacing: -0.02em;
+        font-weight: 600;
+        color: #f8fafc;
+    }
     .fm-hero {
-        background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(56, 189, 248, 0.10) 100%);
-        border: 1px solid rgba(16, 185, 129, 0.30);
-        border-radius: 14px;
-        padding: 1.15rem 1.4rem;
+        background: #11161d;
+        border: 1px solid #1e293b;
+        border-left: 3px solid #10b981;
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
         margin-bottom: 1rem;
     }
     .fm-hero-title {
-        font-size: 1.65rem;
+        font-size: 1.45rem;
         font-weight: 700;
-        margin: 0 0 0.45rem 0;
-        letter-spacing: -0.02em;
+        color: #f8fafc;
+        margin: 0 0 0.35rem 0;
+        letter-spacing: -0.025em;
     }
     .fm-pills {
         display: flex;
         flex-wrap: wrap;
         gap: 0.45rem;
+        align-items: center;
     }
     .fm-pill {
         display: inline-block;
-        padding: 0.22rem 0.65rem;
-        border-radius: 999px;
-        font-size: 0.80rem;
-        font-weight: 600;
-        background: rgba(148, 163, 184, 0.16);
-        border: 1px solid rgba(148, 163, 184, 0.28);
+        padding: 0.16rem 0.55rem;
+        border-radius: 4px;
+        font-size: 0.76rem;
+        font-weight: 500;
+        color: #cbd5e1;
+        background: #18202c;
+        border: 1px solid #263244;
     }
     .fm-pill-green {
-        background: rgba(16, 185, 129, 0.18);
-        border-color: rgba(16, 185, 129, 0.42);
+        background: rgba(16, 185, 129, 0.12);
+        border-color: rgba(16, 185, 129, 0.32);
         color: #34d399;
+        font-weight: 600;
     }
     .fm-card {
-        background: rgba(148, 163, 184, 0.07);
-        border: 1px solid rgba(148, 163, 184, 0.20);
-        border-radius: 12px;
+        background: #11161d;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
         padding: 0.9rem 1rem;
         margin-bottom: 0.75rem;
     }
     .fm-card-label {
-        font-size: 0.75rem;
+        font-size: 0.70rem;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
-        opacity: 0.72;
-        margin-bottom: 0.25rem;
+        letter-spacing: 0.07em;
+        color: #94a3b8;
+        font-weight: 600;
+        margin-bottom: 0.3rem;
     }
     .fm-card-value {
-        font-size: 1.25rem;
+        font-size: 1.18rem;
         font-weight: 700;
-        margin-bottom: 0.2rem;
+        color: #f8fafc;
+        margin-bottom: 0.25rem;
+        letter-spacing: -0.015em;
     }
     .fm-card-sub {
-        font-size: 0.82rem;
-        opacity: 0.82;
+        font-size: 0.81rem;
+        color: #94a3b8;
+        line-height: 1.45;
     }
     div[data-testid="stMetric"] {
-        background: rgba(148, 163, 184, 0.06);
-        border: 1px solid rgba(148, 163, 184, 0.18);
-        border-radius: 12px;
+        background: #11161d;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
         padding: 0.75rem 0.95rem;
     }
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #94a3b8;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 1.4rem;
+        font-weight: 700;
+        color: #f8fafc;
+    }
+    button[data-baseweb="tab"] {
+        font-size: 0.86rem;
+        font-weight: 500;
+        padding: 0.45rem 0.85rem;
+    }
     @media (max-width: 768px) {
-        .fm-hero { padding: 0.9rem 1rem; }
-        .fm-hero-title { font-size: 1.3rem; }
-        .fm-pill { font-size: 0.74rem; padding: 0.18rem 0.52rem; }
+        .block-container { padding-top: 0.8rem; }
+        .fm-hero { padding: 0.85rem 0.95rem; }
+        .fm-hero-title { font-size: 1.2rem; }
+        .fm-pill { font-size: 0.72rem; padding: 0.14rem 0.48rem; }
         .fm-card { padding: 0.75rem 0.85rem; }
-        .fm-card-value { font-size: 1.08rem; }
+        .fm-card-value { font-size: 1.05rem; }
     }
     </style>
     """,
@@ -192,21 +232,21 @@ def _format_money(val: float) -> str:
 def _tier_badge(ca: int) -> str:
     """Label kualitas pemain berdasarkan Current Ability."""
     if ca >= 155:
-        return "⭐ Bintang"
+        return "Bintang"
     if ca >= 135:
-        return "🟢 Inti"
+        return "Inti"
     if ca >= 115:
-        return "🔵 Rotasi"
-    return "🟡 Prospek"
+        return "Rotasi"
+    return "Prospek"
 
 
 def _wonderkid_badge(pa: int) -> str:
     """Label potensi wonderkid berdasarkan Potential Ability."""
     if pa >= 165:
-        return "🔥 Elite"
+        return "Elite"
     if pa >= 150:
-        return "✨ Tinggi"
-    return "📈 Bagus"
+        return "Tinggi"
+    return "Bagus"
 
 
 def _compute_pillar_score(df: pd.DataFrame, attrs: list[str]) -> pd.Series:
@@ -2051,8 +2091,8 @@ def _save_ai_chat_store(store: dict[str, list[dict[str, str]]]) -> None:
 # ==============================================================================
 # SIDEBAR: SUMBER DATA & FILTER
 # ==============================================================================
-st.sidebar.title("⚽ FM27 Squad Analyzer")
-st.sidebar.caption("Didukung oleh `fmsave` (read-only)")
+st.sidebar.title("FM27 Squad Analyzer")
+st.sidebar.caption("fmsave · read-only")
 
 input_mode = st.sidebar.radio(
     "Pilih Sumber Data",
@@ -2099,7 +2139,7 @@ if input_mode == "Baca File .fm (fmsave)":
             value=default_fm_dir,
             placeholder=r"C:\Users\Nama\Documents\Sports Interactive\Football Manager 27\games",
         )
-        if st.sidebar.button("🔄 Refresh Save Terbaru", width="stretch"):
+        if st.sidebar.button("Refresh Save Terbaru", width="stretch"):
             st.cache_data.clear()
             st.rerun()
         uploaded_fm = st.sidebar.file_uploader("Upload file .fm (disarankan untuk Cloud / HP)", type=["fm"])
@@ -2179,10 +2219,10 @@ if df_squad.empty:
     st.markdown(
         f"""
         <div class="fm-hero">
-            <div class="fm-hero-title">⚽ FM27 Squad Analyzer</div>
+            <div class="fm-hero-title">FM27 Squad Analyzer</div>
             <div class="fm-pills">
-                <span class="fm-pill">Siap Menganalisis Skuad</span>
-                <span class="fm-pill">Mode Read-Only (fmsave)</span>
+                <span class="fm-pill">Read-Only</span>
+                <span class="fm-pill">fmsave</span>
             </div>
         </div>
         """,
@@ -2285,12 +2325,12 @@ age_profile = "Skuad Muda" if avg_age < 23.5 else ("Usia Emas" if avg_age <= 27.
 st.markdown(
     f"""
     <div class="fm-hero">
-        <div class="fm-hero-title">⚽ {club_label}</div>
+        <div class="fm-hero-title">{club_label}</div>
         <div class="fm-pills">
             <span class="fm-pill fm-pill-green">{active_team_badge}</span>
             <span class="fm-pill">{len(df_filtered)} Pemain</span>
-            <span class="fm-pill">{age_profile} ({avg_age:.1f} thn)</span>
-            <span class="fm-pill">Level Skuad: {_tier_badge(int(round(avg_ca)))}</span>
+            <span class="fm-pill">{age_profile} · {avg_age:.1f} thn</span>
+            <span class="fm-pill">Tier: {_tier_badge(int(round(avg_ca)))}</span>
         </div>
     </div>
     """,
@@ -2299,22 +2339,22 @@ st.markdown(
 
 # KPI Row
 k1, k2, k3, k4 = st.columns(4)
-k1.metric("Skuad Aktif", f"{len(df_filtered)} pemain", f"Usia rata-rata {avg_age:.1f} thn")
-k2.metric("Kualitas (CA)", f"{avg_ca:.0f} / 200", f"Tertinggi {int(df_filtered['ca'].max())}")
-k3.metric("Potensi (PA)", f"{avg_pa:.0f} / 200", f"+{avg_headroom:.0f} ruang tumbuh")
-k4.metric("Beban Gaji / Minggu", _format_money(total_wage), f"Rata-rata {_format_money(total_wage / len(df_filtered))}")
+k1.metric("Skuad Aktif", f"{len(df_filtered)}", f"Rata-rata usia {avg_age:.1f} thn")
+k2.metric("Rata-rata CA", f"{avg_ca:.0f} / 200", f"Tertinggi {int(df_filtered['ca'].max())}")
+k3.metric("Rata-rata PA", f"{avg_pa:.0f} / 200", f"+{avg_headroom:.0f} ruang tumbuh")
+k4.metric("Gaji / Minggu", _format_money(total_wage), f"Rata-rata {_format_money(total_wage / len(df_filtered))}")
 
 tab_overview, tab_depth, tab_roles, tab_tactics, tab_perf, tab_match, tab_transfer, tab_contracts, tab_table = st.tabs(
     [
-        "📈 Peta Skuad",
-        "🧱 Kedalaman Lini",
-        "🎯 Role Fit & Radar",
-        "🧠 Taktik & Best XI",
-        "📊 Performa & Hidden",
-        "🆚 Jadwal & Analisis Lawan",
-        "🔁 Rekomendasi Transfer",
-        "🌟 Wonderkid & Gaji",
-        "📋 Profil Pemain",
+        "Peta Skuad",
+        "Kedalaman",
+        "Role Fit",
+        "Taktik & XI",
+        "Performa & Hidden",
+        "Match & Lawan",
+        "Transfer",
+        "Wonderkid & Gaji",
+        "Profil Pemain",
     ]
 )
 
@@ -2384,7 +2424,7 @@ with tab_overview:
             st.markdown(
                 f"""
                 <div class="fm-card">
-                    <div class="fm-card-label">⭐ Pemain Terbaik</div>
+                    <div class="fm-card-label">Pemain Terbaik</div>
                     <div class="fm-card-value">{top_star['name']}</div>
                     <div class="fm-card-sub">{top_star['position']} • CA {int(top_star['ca'])} • {int(top_star['age'])} thn</div>
                 </div>
@@ -2397,7 +2437,7 @@ with tab_overview:
                 st.markdown(
                     f"""
                     <div class="fm-card">
-                        <div class="fm-card-label">🌟 Wonderkid Utama</div>
+                        <div class="fm-card-label">Wonderkid Utama</div>
                         <div class="fm-card-value">{top_wk['name']}</div>
                         <div class="fm-card-sub">{top_wk['position']} • PA {int(top_wk['pa'])} (+{int(top_wk['headroom'])})</div>
                     </div>
@@ -2409,7 +2449,7 @@ with tab_overview:
                 st.markdown(
                     f"""
                     <div class="fm-card">
-                        <div class="fm-card-label">📈 Potensi Tumbuh Tertinggi</div>
+                        <div class="fm-card-label">Potensi Tumbuh Tertinggi</div>
                         <div class="fm-card-value">{top_headroom['name']}</div>
                         <div class="fm-card-sub">{top_headroom['position']} • PA {int(top_headroom['pa'])} (+{int(top_headroom['headroom'])})</div>
                     </div>
@@ -2436,12 +2476,12 @@ with tab_depth:
     depth_df["rata_ca"] = depth_df["rata_ca"].round(1)
     depth_df["rata_pa"] = depth_df["rata_pa"].round(1)
 
-    line_names = {"GK": "🧤 Kiper (GK)", "DF": "🛡️ Bek (DF)", "MF": "⚙️ Gelandang (MF)", "FW": "⚡ Penyerang (FW)", "Lainnya": "📌 Lainnya"}
+    line_names = {"GK": "Kiper (GK)", "DF": "Bek (DF)", "MF": "Gelandang (MF)", "FW": "Penyerang (FW)", "Lainnya": "Lainnya"}
     card_cols = st.columns(len(depth_df))
     for col, (_, r) in zip(card_cols, depth_df.iterrows()):
         pg = r["pos_group"]
         cnt = int(r["jumlah"])
-        status_icon = "🟢 Kuat" if cnt >= 5 else ("🟡 Cukup" if cnt >= 3 else "🔴 Tipis")
+        status_icon = "Kuat" if cnt >= 5 else ("Cukup" if cnt >= 3 else "Tipis")
         best_in_line = df_filtered[df_filtered["pos_group"] == pg].sort_values("ca", ascending=False).iloc[0]
         with col:
             st.markdown(
@@ -2535,7 +2575,7 @@ with tab_roles:
             st.markdown(
                 f"""
                 <div class="fm-card">
-                    <div class="fm-card-label">🏆 Rekomendasi Terbaik — {selected_role}</div>
+                    <div class="fm-card-label">Rekomendasi Terbaik — {selected_role}</div>
                     <div class="fm-card-value">{best_fit['name']} ({best_fit['role_fit_%']:.1f}%)</div>
                     <div class="fm-card-sub">Posisi: {best_fit['position']} • Usia {int(best_fit['age'])} thn • CA {int(best_fit['ca'])}</div>
                 </div>
@@ -2698,21 +2738,21 @@ with tab_tactics:
     tm_col1, tm_col2 = st.columns([2, 1.5])
     with tm_col1:
         tactic_mode = st.radio(
-            "Pilih Mode Skuad Taktik",
-            options=["🏆 Tim Inti (Best XI)", "🔄 Tim Rotasi (Second XI)"],
+            "Mode Skuad",
+            options=["Tim Inti (Best XI)", "Tim Rotasi (Second XI)"],
             horizontal=True,
             key="tactic_squad_mode",
         )
     with tm_col2:
         include_youth_rot = False
-        if tactic_mode == "🔄 Tim Rotasi (Second XI)" and len(df_squad) > len(df_filtered):
+        if tactic_mode == "Tim Rotasi (Second XI)" and len(df_squad) > len(df_filtered):
             include_youth_rot = st.checkbox(
                 "Sertakan pelapis dari U21/Cadangan",
                 value=False,
                 help="Mengambil pemain di luar Tim Utama jika stok pelapis di Tim Utama kurang dari 11 orang.",
             )
 
-    is_rotation = tactic_mode == "🔄 Tim Rotasi (Second XI)"
+    is_rotation = tactic_mode == "Tim Rotasi (Second XI)"
     if is_rotation:
         base_rot_source = df_squad if include_youth_rot else df_filtered
         tactic_pool = base_rot_source[~base_rot_source["name"].isin(main_xi_names)].copy()
@@ -2763,7 +2803,7 @@ with tab_tactics:
             st.markdown(
                 f"""
                 <div class="fm-card">
-                    <div class="fm-card-label">{'🔄' if is_rotation else '🏆'} Formasi Paling Cocok — {squad_mode_label}</div>
+                    <div class="fm-card-label">Formasi Paling Cocok — {squad_mode_label}</div>
                     <div class="fm-card-value">{best_formation} ({form_rank_df.iloc[0]['skor_%']:.1f}%)</div>
                     <div class="fm-card-sub">Rata-rata CA XI: <b>{form_rank_df.iloc[0]['rata_ca_xi']:.0f}</b> • Posisi Natural: <b>{form_rank_df.iloc[0]['natural']}</b>{rot_delta_text}</div>
                 </div>
@@ -2774,7 +2814,7 @@ with tab_tactics:
             st.markdown(
                 f"""
                 <div class="fm-card">
-                    <div class="fm-card-label">⚡ Gaya Main Paling Cocok — {squad_mode_label}</div>
+                    <div class="fm-card-label">Gaya Main Paling Cocok — {squad_mode_label}</div>
                     <div class="fm-card-value">{best_style['gaya_main']} ({best_style['kecocokan_%']:.1f}%)</div>
                     <div class="fm-card-sub">Mentality: <b>{best_style['mentality']}</b><br/>{best_style['instruksi']}</div>
                 </div>
@@ -2820,7 +2860,7 @@ with tab_tactics:
             xi_names = set(xi_df["name"].tolist()) if not xi_df.empty else set()
             bench_df = tactic_pool[~tactic_pool["name"].isin(xi_names)].sort_values("ca", ascending=False).head(7)
             if not bench_df.empty:
-                bench_label = "🪑 Sisa Pemain Rotasi" if is_rotation else "🪑 Cadangan Utama"
+                bench_label = "Sisa Pemain Rotasi" if is_rotation else "Cadangan Utama"
                 with st.expander(f"{bench_label} ({len(bench_df)} pemain)"):
                     st.dataframe(
                         bench_df[["name", "position", "age", "ca", "pa"]],
@@ -2866,7 +2906,7 @@ with tab_tactics:
     # Taktik Tersimpan di Save .fm (jika file .fm lokal dimuat)
     if active_save_path:
         st.divider()
-        st.subheader("📂 Taktik Aktif di Save FM27 Kamu")
+        st.subheader("Taktik Aktif di Save FM27")
         try:
             saved_tactics = extract_saved_tactics_from_fmsave(active_save_path, active_club_uid)
             if not saved_tactics:
@@ -2899,7 +2939,7 @@ with tab_tactics:
 # TAB 5: PERFORMA MUSIM & HIDDEN ATTRIBUTES
 # ------------------------------------------------------------------------------
 with tab_perf:
-    sub_hidden, sub_stats = st.tabs(["🧠 Hidden Attributes", "⚽ Statistik Performa Musim"])
+    sub_hidden, sub_stats = st.tabs(["Hidden Attributes", "Statistik Performa Musim"])
 
     with sub_hidden:
         hidden_cols = ["consistency", "important_matches", "injury_proneness", "versatility", "dirtiness"]
@@ -2923,10 +2963,10 @@ with tab_perf:
             versatile_cnt = int((hdf["versatility"] >= 15).sum())
 
             hk1, hk2, hk3, hk4 = st.columns(4)
-            hk1.metric("🔥 Big-Game Players", f"{big_game_cnt} pemain", "Important Matches >= 14")
-            hk2.metric("🎯 Sangat Konsisten", f"{consistent_cnt} pemain", "Consistency >= 14")
-            hk3.metric("🏥 Rawan Cedera", f"{injury_prone_cnt} pemain", "Injury Proneness >= 13")
-            hk4.metric("🔄 Serba Bisa", f"{versatile_cnt} pemain", "Versatility >= 15")
+            hk1.metric("Big-Game Players", f"{big_game_cnt}", "Important Matches >= 14")
+            hk2.metric("Sangat Konsisten", f"{consistent_cnt}", "Consistency >= 14")
+            hk3.metric("Rawan Cedera", f"{injury_prone_cnt}", "Injury Proneness >= 13")
+            hk4.metric("Serba Bisa", f"{versatile_cnt}", "Versatility >= 15")
 
             hc_left, hc_right = st.columns([2, 3])
             with hc_left:
@@ -2998,10 +3038,10 @@ with tab_perf:
             total_xg = float(stats_df["xg"].sum())
 
             sk1, sk2, sk3, sk4 = st.columns(4)
-            sk1.metric("⚽ Top Skor", f"{top_scorer['name']}", f"{int(top_scorer['goals'])} gol (xG {top_scorer['xg']:.1f})")
-            sk2.metric("🎯 Top Assist", f"{top_assister['name']}", f"{int(top_assister['assists'])} assist (xA {top_assister['xa']:.1f})")
-            sk3.metric("⭐ Rating Tertinggi", f"{top_rated['name']}", f"Rating {top_rated['avg_rating']:.2f} ({int(top_rated['potm'])} POTM)")
-            sk4.metric("📈 Produktivitas Tim", f"{total_goals} Gol", f"Total xG {total_xg:.1f} ({total_goals - total_xg:+.1f})")
+            sk1.metric("Top Skor", f"{top_scorer['name']}", f"{int(top_scorer['goals'])} gol (xG {top_scorer['xg']:.1f})")
+            sk2.metric("Top Assist", f"{top_assister['name']}", f"{int(top_assister['assists'])} assist (xA {top_assister['xa']:.1f})")
+            sk3.metric("Rating Tertinggi", f"{top_rated['name']}", f"Rating {top_rated['avg_rating']:.2f} ({int(top_rated['potm'])} POTM)")
+            sk4.metric("Produktivitas Tim", f"{total_goals} Gol", f"Total xG {total_xg:.1f} ({total_goals - total_xg:+.1f})")
 
             sc_left, sc_right = st.columns([2, 3])
             with sc_left:
@@ -3060,7 +3100,7 @@ with tab_match:
         recent_own_df = lf_data["recent_own_df"]
         club_map = lf_data["club_map"]
 
-        sub_opp, sub_league = st.tabs(["🕵️ Analisis Lawan (Next Match)", "📅 Klasemen & Jadwal"])
+        sub_opp, sub_league = st.tabs(["Analisis Lawan (Next Match)", "Klasemen & Jadwal"])
 
         with sub_opp:
             # Deteksi lawan pertandingan berikutnya secara otomatis
@@ -3086,7 +3126,7 @@ with tab_match:
                         st.markdown(
                             f"""
                             <div class="fm-card">
-                                <div class="fm-card-label">📅 Next Match • {next_match['competition']}</div>
+                                <div class="fm-card-label">Next Match · {next_match['competition']}</div>
                                 <div class="fm-card-value">{club_label} vs {next_match['opponent']}</div>
                                 <div class="fm-card-sub">{next_match['date']} • {next_match['venue']}</div>
                             </div>
@@ -3097,7 +3137,7 @@ with tab_match:
                         st.markdown(
                             f"""
                             <div class="fm-card">
-                                <div class="fm-card-label">🕵️ Mode Scout Lawan</div>
+                                <div class="fm-card-label">Scout Lawan</div>
                                 <div class="fm-card-value">{club_label} vs {selected_opp_name}</div>
                                 <div class="fm-card-sub">Perbandingan skuad, performa 5 laga terakhir & titik lemah lawan</div>
                             </div>
@@ -3130,7 +3170,7 @@ with tab_match:
                     # Baris 1: 5 Laga Terakhir Lawan + Perbandingan Lini Kita vs Lawan
                     oc1, oc2 = st.columns([3, 2])
                     with oc1:
-                        st.subheader(f"🕒 5 Pertandingan Terakhir {selected_opp_name}")
+                        st.subheader(f"5 Pertandingan Terakhir {selected_opp_name}")
                         if opp_report["recent_df"].empty:
                             st.caption("Belum ada riwayat pertandingan terbaru lawan di save ini.")
                         else:
@@ -3171,19 +3211,19 @@ with tab_match:
                     # Baris 2: Kelemahan, Kekuatan, & Saran Taktik Counter
                     wc1, wc2 = st.columns(2)
                     with wc1:
-                        st.subheader("🎯 Kelemahan Lawan yang Bisa Dieksploitasi")
+                        st.subheader("Kelemahan Lawan")
                         if opp_report["weaknesses"]:
                             for w in opp_report["weaknesses"]:
                                 st.markdown(f"- {w}")
                         else:
                             st.caption("Tidak terdeteksi kelemahan mencolok dari data atribut/form.")
 
-                        st.subheader("🧠 Rekomendasi Taktik Counter")
+                        st.subheader("Rekomendasi Taktik Counter")
                         for tip in opp_report["counter_tips"]:
                             st.markdown(f"- {tip}")
 
                     with wc2:
-                        st.subheader("⚠️ Kekuatan & Pemain Paling Berbahaya")
+                        st.subheader("Kekuatan & Pemain Berbahaya")
                         if opp_report["strengths"]:
                             for s_txt in opp_report["strengths"]:
                                 st.markdown(f"- {s_txt}")
@@ -3205,7 +3245,7 @@ with tab_match:
                     opp_squad_full = opp_report.get("opp_squad_df", pd.DataFrame())
                     if not opp_squad_full.empty:
                         st.divider()
-                        st.subheader(f"⚔️ Simulasi Duel 2 Formasi — {club_label} vs {selected_opp_name}")
+                        st.subheader(f"Simulasi Duel 2 Formasi — {club_label} vs {selected_opp_name}")
                         default_own_f = _pick_best_formation_for_df(df_filtered)
                         default_opp_f = _pick_best_formation_for_df(opp_squad_full)
 
@@ -3235,7 +3275,7 @@ with tab_match:
                         st.markdown(
                             f"""
                             <div class="fm-card">
-                                <div class="fm-card-label">🏆 Prediksi Keunggulan Pertandingan ({duel_own_form} vs {duel_opp_form})</div>
+                                <div class="fm-card-label">Prediksi Keunggulan Pertandingan · {duel_own_form} vs {duel_opp_form}</div>
                                 <div class="fm-card-value">{duel_res['verdict']}</div>
                                 <div class="fm-card-sub">
                                     Rata-rata CA Starting XI: <b>{club_label} {duel_res['own_avg_ca']}</b> vs <b>{selected_opp_name} {duel_res['opp_avg_ca']}</b><br/>
@@ -3261,7 +3301,7 @@ with tab_match:
                             )
                             st.plotly_chart(fig_duel, width="stretch", config=PLOTLY_CONFIG)
                         with dp_col2:
-                            st.subheader("⚔️ Duel Kunci per Sektor")
+                            st.subheader("Duel Kunci per Sektor")
                             st.dataframe(
                                 pd.DataFrame(duel_res["sectors"]),
                                 width="stretch",
@@ -3273,7 +3313,7 @@ with tab_match:
                                     "Unggul": st.column_config.TextColumn("Unggul"),
                                 },
                             )
-                            with st.expander(f"📋 Susunan XI {selected_opp_name} ({duel_opp_form})"):
+                            with st.expander(f"Susunan XI {selected_opp_name} ({duel_opp_form})"):
                                 st.dataframe(
                                     duel_opp_xi[["slot", "name", "position", "ca"]],
                                     width="stretch",
@@ -3288,7 +3328,7 @@ with tab_match:
 
                     # Baris 3: Chat AI Asisten Manajer khusus pertandingan ini
                     st.divider()
-                    st.subheader(f"🤖 Chat AI Asisten Manajer — {club_label} vs {selected_opp_name}")
+                    st.subheader(f"Asisten Taktik AI — {club_label} vs {selected_opp_name}")
                     st.caption(
                         "Tanyakan strategi counter, opposition instructions, formasi, atau pilihan starter khusus menghadapi lawan ini."
                     )
@@ -3348,7 +3388,7 @@ with tab_match:
                     act_c1, act_c2 = st.columns([1, 2])
                     with act_c1:
                         if st.session_state[chat_key]:
-                            if st.button("🗑️ Hapus Chat Laga Ini", key=f"clear_{chat_key}"):
+                            if st.button("Hapus Chat Laga Ini", key=f"clear_{chat_key}"):
                                 st.session_state[chat_key] = []
                                 chat_store.pop(match_chat_id, None)
                                 _save_ai_chat_store(chat_store)
@@ -3356,7 +3396,7 @@ with tab_match:
 
                     # Viewer Riwayat Chat AI untuk semua lawan sebelumnya (selalu tampil)
                     saved_matches = [m_id for m_id, msgs in chat_store.items() if msgs]
-                    with st.expander(f"🗂️ Riwayat Chat AI Tersimpan ({len(saved_matches)} laga)"):
+                    with st.expander(f"Riwayat Chat Tersimpan ({len(saved_matches)} laga)"):
                         if not saved_matches:
                             st.caption("Belum ada riwayat chat tersimpan. Kirim pertanyaan di atas untuk mulai menyimpan riwayat otomatis.")
                         else:
@@ -3368,7 +3408,7 @@ with tab_match:
                                     ts_lbl = f" • {m['time']}" if m.get("time") else ""
                                     st.markdown(f"**{role_lbl}{ts_lbl}:** {m['content']}")
                                 st.divider()
-                            if st.button("🗑️ Hapus Semua Riwayat Chat", key=f"clear_all_hist_{chat_key}"):
+                            if st.button("Hapus Semua Riwayat Chat", key=f"clear_all_hist_{chat_key}"):
                                 for m_id in saved_matches:
                                     chat_store.pop(m_id, None)
                                 _save_ai_chat_store(chat_store)
@@ -3378,7 +3418,7 @@ with tab_match:
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
             with lc1:
-                st.subheader(f"🏆 Klasemen — {lf_data['league_name'] or 'Liga'}")
+                st.subheader(f"Klasemen — {lf_data['league_name'] or 'Liga'}")
                 if league_df.empty:
                     st.info("Klasemen liga belum terbaca dari save `.fm` ini.")
                 else:
@@ -3474,7 +3514,7 @@ with tab_match:
                     key="schedule_comp_filter",
                 )
 
-                st.subheader("📅 Jadwal Pertandingan Berikutnya")
+                st.subheader("Jadwal Pertandingan Berikutnya")
                 up_view = upcoming_df if comp_filter == "Semua Kompetisi" or upcoming_df.empty else upcoming_df[upcoming_df["competition"] == comp_filter]
                 if up_view.empty:
                     st.info("Tidak ada jadwal pertandingan mendatang pada kompetisi ini.")
@@ -3493,7 +3533,7 @@ with tab_match:
 
                 rec_view = recent_own_df if comp_filter == "Semua Kompetisi" or recent_own_df.empty else recent_own_df[recent_own_df["competition"] == comp_filter]
                 if not rec_view.empty:
-                    st.subheader("🕒 Hasil Terakhir Kita")
+                    st.subheader("Hasil Terakhir Kita")
                     st.dataframe(
                         rec_view[["date", "venue", "opponent", "skor", "hasil", "competition"]],
                         width="stretch",
@@ -3522,17 +3562,17 @@ with tab_transfer:
     sell_wage_total = float(sell_df["wage_pw"].sum()) if not sell_df.empty else 0.0
 
     tk1, tk2, tk3, tk4 = st.columns(4)
-    tk1.metric("🛒 Prioritas Belanja", f"{len(buy_needs)} lini", "Berdasarkan kedalaman & CA")
-    tk2.metric("📤 Layak Dipinjamkan", f"{len(loan_out_df)} pemain", "Muda butuh menit bermain")
-    tk3.metric("💰 Kandidat Jual", f"{len(sell_df)} pemain", f"Hemat {_format_money(sell_wage_total)}/mgg")
-    tk4.metric("💵 Potensi Dana Jual", _format_money(sell_value_total), "Estimasi nilai pasar")
+    tk1.metric("Prioritas Belanja", f"{len(buy_needs)} lini", "Berdasarkan kedalaman & CA")
+    tk2.metric("Layak Dipinjamkan", f"{len(loan_out_df)} pemain", "Muda butuh menit bermain")
+    tk3.metric("Kandidat Jual", f"{len(sell_df)} pemain", f"Hemat {_format_money(sell_wage_total)}/mgg")
+    tk4.metric("Potensi Dana Jual", _format_money(sell_value_total), "Estimasi nilai pasar")
 
     sub_buy, sub_loan_in, sub_loan_out, sub_sell = st.tabs(
         [
-            "🛒 Beli Pemain",
-            "📥 Pinjam Masuk (Loan In)",
-            "📤 Pinjamkan Keluar (Loan Out)",
-            "💰 Jual Pemain",
+            "Beli Pemain",
+            "Pinjam Masuk (Loan In)",
+            "Pinjamkan Keluar (Loan Out)",
+            "Jual Pemain",
         ]
     )
 
@@ -3556,7 +3596,7 @@ with tab_transfer:
             st.success("Struktur skuad saat ini sudah sangat solid di semua lini! Kamu hanya perlu belanja oportunis untuk pemain kelas dunia.")
 
         st.divider()
-        st.subheader("🔍 Cari Target Beli Nyata dari Save FM27")
+        st.subheader("Cari Target Beli dari Save FM27")
         if active_save_path:
             default_buy_pos = buy_needs[0]["pos_group"] if buy_needs else "FW"
             bf1, bf2, bf3, bf4 = st.columns(4)
@@ -3587,7 +3627,7 @@ with tab_transfer:
                     key="buy_scan_budget",
                 )
 
-            if st.button("🔎 Scan Target Beli di Save .fm", key="btn_scan_buy"):
+            if st.button("Scan Target Beli", key="btn_scan_buy"):
                 with st.spinner("Mencari pemain terbaik di database save FM27..."):
                     df_buy_targets = scan_market_targets_from_fmsave(
                         active_save_path, active_club_uid, buy_pos, buy_min_ca, buy_max_age, buy_max_budget, mode="buy"
@@ -3639,7 +3679,7 @@ with tab_transfer:
             st.success("Semua lini sudah memenuhi jumlah minimal — pinjam masuk bersifat opsional untuk pelapis sementara.")
 
         st.divider()
-        st.subheader("🔍 Cari Kandidat Pinjam Masuk dari Save FM27")
+        st.subheader("Cari Kandidat Pinjam Masuk dari Save FM27")
         if active_save_path:
             default_loan_pos = loan_in_needs[0]["pos_group"] if loan_in_needs else "DF"
             lf1, lf2, lf3 = st.columns(3)
@@ -3661,7 +3701,7 @@ with tab_transfer:
             with lf3:
                 loan_max_age = st.slider("Usia Maksimal", min_value=18, max_value=30, value=23, key="loan_scan_age")
 
-            if st.button("🔎 Scan Kandidat Pinjam Masuk di Save .fm", key="btn_scan_loan"):
+            if st.button("Scan Kandidat Pinjam Masuk", key="btn_scan_loan"):
                 with st.spinner("Mencari kandidat pinjam masuk di database save FM27..."):
                     df_loan_targets = scan_market_targets_from_fmsave(
                         active_save_path, active_club_uid, loan_pos, loan_min_ca, loan_max_age, 0.0, mode="loan_in"
@@ -3692,7 +3732,7 @@ with tab_transfer:
             )
 
     with sub_loan_out:
-        st.subheader("📤 Pemain Muda yang Disarankan Dipinjamkan (Loan Out)")
+        st.subheader("Pemain Muda Disarankan Dipinjamkan (Loan Out)")
         if loan_out_df.empty:
             st.info("Tidak ada pemain muda yang mendesak untuk dipinjamkan pada filter skuad saat ini.")
         else:
@@ -3712,7 +3752,7 @@ with tab_transfer:
             )
 
     with sub_sell:
-        st.subheader("💰 Kandidat Pemain untuk Dijual / Dilepas")
+        st.subheader("Kandidat Pemain untuk Dijual / Dilepas")
         if sell_df.empty:
             st.success("Tidak ada pemain yang terdeteksi sebagai kandidat jual mendesak — komposisi gaji & kualitas skuad seimbang.")
         else:
@@ -3744,7 +3784,7 @@ with tab_contracts:
     cw1, cw2 = st.columns(2)
 
     with cw1:
-        st.subheader("🌟 Wonderkid & Potensi Berkembang (Usia <= 21)")
+        st.subheader("Wonderkid & Potensi Berkembang (Usia <= 21)")
         wonderkids = df_filtered[df_filtered["age"] <= 21].sort_values(["pa", "headroom"], ascending=False).copy()
         if wonderkids.empty:
             st.info("Tidak ada pemain berusia <= 21 tahun pada filter saat ini.")
@@ -3766,7 +3806,7 @@ with tab_contracts:
             )
 
     with cw2:
-        st.subheader("💸 Top 10 Beban Gaji Mingguan")
+        st.subheader("Top 10 Beban Gaji Mingguan")
         wage_df = df_filtered.sort_values("wage_pw", ascending=False)[
             ["name", "position", "pos_group", "age", "ca", "wage_pw", "contract_expires"]
         ].head(10).copy()
@@ -3866,7 +3906,7 @@ with tab_table:
 
     csv_bytes = table_df.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label="⬇️ Download Hasil Analisis (CSV)",
+        label="Download Hasil Analisis (CSV)",
         data=csv_bytes,
         file_name="fm27_squad_analysis.csv",
         mime="text/csv",
