@@ -1542,10 +1542,14 @@ def analyze_opponent_from_fmsave(
             for c in career_save.competitions()
             if _safe_getattr(c, "id") is not None
         }
-        # 1. 5 pertandingan terakhir lawan
+        # 1. 5 pertandingan terakhir lawan (aman terhadap build FM27 baru)
         opp_matches: list[dict[str, Any]] = []
         opp_name = f"Club {opponent_uid}"
-        for fx in career_save.fixtures():
+        try:
+            fx_iter = list(career_save.fixtures())
+        except Exception:
+            fx_iter = []
+        for fx in fx_iter:
             if not bool(_safe_getattr(fx, "played", False)):
                 continue
             h_uid = _safe_getattr(fx, "home_club_uid")
@@ -2313,53 +2317,82 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
             stats_rows = []
         season_stats_all = pd.DataFrame(stats_rows) if stats_rows else pd.DataFrame()
 
-        # 5. Klasemen liga, kompetisi & jadwal
+        # 5. Klasemen liga, kompetisi & jadwal (aman terhadap perubahan layout build FM27)
         info = career_save.info
         game_date = _safe_getattr(info, "game_date")
-        comp_db_map: dict[int, tuple[int | None, str | None]] = {
-            int(_safe_getattr(c, "id")): (_safe_getattr(c, "database_id"), _safe_getattr(c, "name"))
-            for c in career_save.competitions()
-            if _safe_getattr(c, "id") is not None
-        }
+        build_str = str(_safe_getattr(info, "build", "") or "")
+        try:
+            comp_db_map: dict[int, tuple[int | None, str | None]] = {
+                int(_safe_getattr(c, "id")): (_safe_getattr(c, "database_id"), _safe_getattr(c, "name"))
+                for c in career_save.competitions()
+                if _safe_getattr(c, "id") is not None
+            }
+        except Exception:
+            comp_db_map = {}
 
         league_name = ""
         main_comp_id: int | None = None
         league_rows_by_uid: dict[int, dict[str, Any]] = {}
         club_map: dict[str, int] = {}
+        fixtures_warning = ""
 
-        for tbl in career_save.league_tables():
-            rows_in_tbl = list(_safe_getattr(tbl, "rows") or [])
-            has_club = any(
-                _safe_getattr(r, "club_uid") == target_uid and _safe_getattr(r, "team_slot") in (0, None)
-                for r in rows_in_tbl
-            )
-            if has_club and main_comp_id is None:
-                main_comp_id = _safe_getattr(tbl, "competition_id")
-                league_name = _resolve_competition_name(
-                    main_comp_id, _safe_getattr(tbl, "competition_name"), comp_db_map
+        try:
+            for tbl in career_save.league_tables():
+                rows_in_tbl = list(_safe_getattr(tbl, "rows") or [])
+                has_club = any(
+                    _safe_getattr(r, "club_uid") == target_uid and _safe_getattr(r, "team_slot") in (0, None)
+                    for r in rows_in_tbl
                 )
-                for r in rows_in_tbl:
-                    c_uid = _safe_getattr(r, "club_uid")
-                    c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
-                    gf = int(_safe_getattr(r, "goals_for", 0) or 0)
-                    ga = int(_safe_getattr(r, "goals_against", 0) or 0)
-                    if c_uid is not None:
-                        if c_uid != target_uid:
-                            club_map[c_name] = int(c_uid)
-                        league_rows_by_uid[int(c_uid)] = {
-                            "club": c_name,
-                            "club_uid": int(c_uid),
-                            "played": int(_safe_getattr(r, "played", 0) or 0),
-                            "won": int(_safe_getattr(r, "won", 0) or 0),
-                            "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
-                            "lost": int(_safe_getattr(r, "lost", 0) or 0),
-                            "gf": gf,
-                            "ga": ga,
-                            "gd": gf - ga,
-                            "points": int(_safe_getattr(r, "points", 0) or 0),
-                        }
+                if has_club and main_comp_id is None:
+                    main_comp_id = _safe_getattr(tbl, "competition_id")
+                    league_name = _resolve_competition_name(
+                        main_comp_id, _safe_getattr(tbl, "competition_name"), comp_db_map
+                    )
+                    for r in rows_in_tbl:
+                        c_uid = _safe_getattr(r, "club_uid")
+                        c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
+                        gf = int(_safe_getattr(r, "goals_for", 0) or 0)
+                        ga = int(_safe_getattr(r, "goals_against", 0) or 0)
+                        if c_uid is not None:
+                            if c_uid != target_uid:
+                                club_map[c_name] = int(c_uid)
+                            league_rows_by_uid[int(c_uid)] = {
+                                "club": c_name,
+                                "club_uid": int(c_uid),
+                                "played": int(_safe_getattr(r, "played", 0) or 0),
+                                "won": int(_safe_getattr(r, "won", 0) or 0),
+                                "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
+                                "lost": int(_safe_getattr(r, "lost", 0) or 0),
+                                "gf": gf,
+                                "ga": ga,
+                                "gd": gf - ga,
+                                "points": int(_safe_getattr(r, "points", 0) or 0),
+                            }
+        except Exception as exc:
+            fixtures_warning = f"Klasemen & jadwal belum didukung oleh fmsave untuk build FM27 {build_str} ({exc})."
 
-        all_fixtures = list(career_save.fixtures())
+        try:
+            all_fixtures = list(career_save.fixtures())
+        except Exception as exc:
+            all_fixtures = []
+            if not fixtures_warning:
+                fixtures_warning = f"Jadwal belum didukung oleh fmsave untuk build FM27 {build_str} ({exc})."
+
+        # Jika fixtures/klasemen gagal dibaca di build FM27 baru, tetap isi daftar klub lawan dari clubs() agar Scout Lawan & Duel 2 Formasi tetap jalan!
+        if not club_map:
+            try:
+                clubs_ranked: list[tuple[int, str, int]] = []
+                for cl in career_save.clubs():
+                    c_uid = _safe_getattr(cl, "uid")
+                    c_name = str(_safe_getattr(cl, "name") or "")
+                    c_rep = int(_safe_getattr(cl, "reputation", 0) or 0)
+                    if c_uid is not None and c_uid != target_uid and c_name and c_rep >= 5000:
+                        clubs_ranked.append((c_rep, c_name, int(c_uid)))
+                clubs_ranked.sort(key=lambda x: x[0], reverse=True)
+                for _, c_name, c_uid in clubs_ranked[:150]:
+                    club_map[c_name] = c_uid
+            except Exception:
+                pass
         current_season_year: int | None = None
         if main_comp_id is not None:
             season_years = [
@@ -2600,6 +2633,7 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
             "upcoming_df": upcoming_df,
             "recent_own_df": recent_own_df,
             "club_map": dict(sorted(club_map.items())),
+            "fixtures_warning": fixtures_warning,
         },
     }
 
@@ -3708,6 +3742,11 @@ with tab_match:
         )
     else:
         lf_data = save_bundle.get("lf_data") if save_bundle else extract_league_and_fixtures_from_fmsave(active_save_path, active_club_uid)
+        if lf_data.get("fixtures_warning"):
+            st.warning(
+                "Sebagian data jadwal/klasemen belum terbaca karena FM27 baru saja update ke build baru yang belum didukung penuh `fmsave 0.18.1`. "
+                "Fitur skuad, taktik, performa musim, transfer, scout lawan, duel 2 formasi, dan Chat AI tetap aktif normal."
+            )
         league_df = lf_data["league_df"]
         upcoming_df = lf_data["upcoming_df"]
         recent_own_df = lf_data["recent_own_df"]
