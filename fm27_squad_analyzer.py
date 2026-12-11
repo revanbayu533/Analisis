@@ -1694,7 +1694,7 @@ def analyze_opponent_from_fmsave(
     form_str = "-"
     gf5, ga5 = 0, 0
     if not opp_recent_df.empty:
-        form_str = " - ".join(opp_recent_df["_res"].tolist())
+        form_str = " ".join(opp_recent_df["_res"].tolist())
         gf5 = int(opp_recent_df["_gf"].sum())
         ga5 = int(opp_recent_df["_ga"].sum())
         if ga5 >= 8:
@@ -2663,7 +2663,7 @@ def diagnose_own_recent_matches(
     wins = int((last5["hasil"].astype(str).str.contains("M")).sum())
     draws = int((last5["hasil"].astype(str).str.contains("S")).sum())
     losses = int((last5["hasil"].astype(str).str.contains("K")).sum())
-    form_str = " - ".join(last5["hasil"].astype(str).tolist())
+    form_str = " ".join(last5["hasil"].astype(str).tolist())
 
     has_stats = "shots" in last5.columns and last5["shots"].notna().any()
     stats_sub = last5[last5["shots"].notna()].copy() if has_stats else pd.DataFrame()
