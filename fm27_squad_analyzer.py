@@ -4162,31 +4162,92 @@ with tab_match:
                         },
                     )
 
-                # Tombol 1-klik minta saran AI khusus evaluasi tim sendiri
+                # Chat AI Interaktif khusus Evaluasi Tim Kita (dengan riwayat tersimpan permanen)
                 st.divider()
-                if st.button("Minta Analisis & Solusi AI untuk Evaluasi Tim Kita", key="btn_ai_self_eval", type="primary"):
-                    self_ctx = (
-                        f"Kamu Asisten Manajer FM27 untuk klub {club_label}. Berikan evaluasi tajam & 4 langkah perbaikan konkret "
-                        f"(taktik, instruksi tim, role pemain, dan latihan mingguan) dalam bahasa Indonesia berdasarkan data laga terakhir:\n"
-                        f"- Form {sm['matches']} laga: {sm['form']} (Gol {sm['gf']} - Kebobolan {sm['ga']})\n"
-                        f"- Statistik rata-rata: Poss {sm['avg_poss']}%, Shot {sm['avg_shots']}, On Target {sm['avg_sot']}, "
-                        f"xG total {sm['tot_xg']}, Pass {sm['avg_pass']}%, Tekel {sm['avg_tackle']}%, Udara {sm['avg_header']}%\n"
-                        f"- Kelemahan terdeteksi: {'; '.join(self_diag['weaknesses'])}\n"
-                        f"- Saran awal: {'; '.join(self_diag['fixes'])}\n"
+                st.subheader(f"Asisten Evaluasi AI — {club_label}")
+                st.caption(
+                    "Diskusikan kelemahan tim dari laga terakhir, penyesuaian instruksi taktik, latihan mingguan, atau rotasi pemain."
+                )
+
+                self_chat_store = _load_ai_chat_store()
+                self_chat_id = f"Evaluasi {club_label}"
+                self_chat_key = f"ai_self_chat_{club_label}"
+                if self_chat_key not in st.session_state:
+                    st.session_state[self_chat_key] = list(self_chat_store.get(self_chat_id, []))
+
+                self_quick_prompts = [
+                    f"Apa kelemahan utama {club_label} di laga terakhir dan cara memperbaikinya?",
+                    "Instruksi taktik apa yang harus diubah agar finishing kita lebih tajam?",
+                    "Bagaimana cara membuat lini belakang kita lebih sulit kebobolan?",
+                    "Siapa pemain yang sebaiknya dirotasi atau dicadangkan berdasarkan performa terakhir?",
+                ]
+                sq_cols = st.columns(2)
+                self_clicked_q = None
+                for i_sq, sqp in enumerate(self_quick_prompts):
+                    with sq_cols[i_sq % 2]:
+                        if st.button(sqp, key=f"sqp_{self_chat_key}_{i_sq}", width="stretch"):
+                            self_clicked_q = sqp
+
+                for msg in st.session_state[self_chat_key]:
+                    with st.chat_message(msg["role"]):
+                        if msg.get("time"):
+                            st.caption(msg["time"])
+                        st.markdown(msg["content"])
+
+                with st.form(key=f"ai_self_form_{self_chat_key}", clear_on_submit=True):
+                    sf_c1, sf_c2 = st.columns([5, 1])
+                    with sf_c1:
+                        self_user_q = st.text_input(
+                            "Tanya Asisten Evaluasi AI...",
+                            placeholder=f"Contoh: Kenapa {club_label} sering buang peluang di 5 laga terakhir?",
+                            label_visibility="collapsed",
+                        )
+                    with sf_c2:
+                        self_send_clicked = st.form_submit_button("Kirim", width="stretch")
+
+                final_self_q = self_clicked_q or (self_user_q.strip() if self_send_clicked and self_user_q.strip() else None)
+                if final_self_q:
+                    now_str_s = datetime.now().strftime("%d/%m %H:%M")
+                    st.session_state[self_chat_key].append({"role": "user", "content": final_self_q, "time": now_str_s})
+                    under_summary = ""
+                    if not self_diag["underperformers"].empty:
+                        under_summary = "\nPemain perlu evaluasi:\n" + "\n".join(
+                            f"- {r['name']} (Main {int(r['apps'])}, Rating {r['avg_rating']:.2f}, Gol {int(r['goals'])}/xG {r['xg']:.1f}, Blunder {int(r['mistakes'])}): {r['catatan']}"
+                            for _, r in self_diag["underperformers"].head(6).iterrows()
+                        )
+                    recent_matches_txt = "\n".join(
+                        f"- {r['date']} ({r['venue']} vs {r['opponent']}): {r['skor']} [{r['hasil']}] ({r['competition']})"
+                        for _, r in recent_own_df.head(5).iterrows()
                     )
-                    with st.spinner("Asisten AI sedang menganalisis pertandingan terakhir kita..."):
+                    self_ctx = (
+                        f"Kamu Asisten Manajer & Analis Taktik FM27 untuk klub {club_label}. Jawab dalam bahasa Indonesia yang ringkas, tajam, dan langsung bisa diterapkan di FM27.\n\n"
+                        f"RINGKASAN {sm['matches']} LAGA TERAKHIR {club_label}:\n"
+                        f"- Form: {sm['form']} (Gol {sm['gf']} - Kebobolan {sm['ga']})\n"
+                        f"- Statistik rata-rata: Poss {sm['avg_poss']}%, Shot {sm['avg_shots']}/laga, On Target {sm['avg_sot']}/laga, "
+                        f"xG total {sm['tot_xg']}, Pass {sm['avg_pass']}%, Tekel {sm['avg_tackle']}%, Udara {sm['avg_header']}%\n"
+                        f"- Detail laga terakhir:\n{recent_matches_txt}\n"
+                        f"- Kelemahan terdeteksi: {'; '.join(self_diag['weaknesses'])}\n"
+                        f"- Saran awal: {'; '.join(self_diag['fixes'])}{under_summary}\n"
+                    )
+                    with st.spinner("Asisten AI sedang menyusun evaluasi tim..."):
                         ai_self_reply = _ask_tactical_ai(
-                            f"Apa kelemahan utama {club_label} di laga terakhir dan perubahan taktik apa yang harus segera dilakukan agar menang?",
+                            final_self_q,
                             self_ctx,
-                            [],
+                            st.session_state[self_chat_key][:-1],
                             gemini_api_key,
                             {"squad_advice": "", "key_threats": pd.DataFrame(), "weaknesses": self_diag["weaknesses"], "counter_tips": self_diag["fixes"]},
                         )
-                    st.session_state["ai_self_eval_reply"] = ai_self_reply
+                    st.session_state[self_chat_key].append({"role": "assistant", "content": ai_self_reply, "time": now_str_s})
+                    self_chat_store[self_chat_id] = st.session_state[self_chat_key]
+                    _save_ai_chat_store(self_chat_store)
+                    st.rerun()
 
-                if st.session_state.get("ai_self_eval_reply"):
-                    with st.chat_message("assistant"):
-                        st.markdown(st.session_state["ai_self_eval_reply"])
+                if st.session_state[self_chat_key]:
+                    if st.button("Hapus Chat Evaluasi", key=f"clear_{self_chat_key}"):
+                        st.session_state[self_chat_key] = []
+                        self_chat_store.pop(self_chat_id, None)
+                        _save_ai_chat_store(self_chat_store)
+                        st.rerun()
 
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
