@@ -2438,6 +2438,7 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
 
         upcoming_rows: list[dict[str, Any]] = []
         recent_rows: list[dict[str, Any]] = []
+        own_team_ids: set[int] = set()
         for fx in all_fixtures:
             h_uid = _safe_getattr(fx, "home_club_uid")
             a_uid = _safe_getattr(fx, "away_club_uid")
@@ -2448,9 +2449,14 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
             if not (is_home or is_away):
                 continue
 
+            tid = _safe_getattr(fx, "home_team_id") if is_home else _safe_getattr(fx, "away_team_id")
+            if tid is not None:
+                own_team_ids.add(int(tid))
+
             fx_date = _safe_getattr(fx, "date")
+            comp_id_fx = _safe_getattr(fx, "competition_id")
             comp = _resolve_competition_name(
-                _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
+                comp_id_fx, _safe_getattr(fx, "competition_name"), comp_db_map
             )
             opp_uid = a_uid if is_home else h_uid
             opp_name = str(
@@ -2461,7 +2467,7 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                 club_map[opp_name] = int(opp_uid)
 
             is_neutral = bool(_safe_getattr(fx, "is_neutral_venue", False))
-            venue_label = "⚖️ Netral" if is_neutral else ("🏠 Home" if is_home else "✈️ Away")
+            venue_label = "Netral" if is_neutral else ("Home" if is_home else "Away")
             if not bool(_safe_getattr(fx, "played", False)):
                 if game_date is not None and fx_date is not None and fx_date < game_date:
                     continue
@@ -2479,11 +2485,15 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                 hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
                 ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
                 gf_m, ga_m = (hg, ag) if is_home else (ag, hg)
-                res = "🟢 M" if gf_m > ga_m else ("🟡 S" if gf_m == ga_m else "🔴 K")
+                res = "M" if gf_m > ga_m else ("S" if gf_m == ga_m else "K")
                 recent_rows.append(
                     {
                         "date": str(fx_date or ""),
                         "_sort_date": fx_date,
+                        "_comp_id": comp_id_fx,
+                        "_is_home": is_home,
+                        "_gf": gf_m,
+                        "_ga": ga_m,
                         "venue": venue_label,
                         "opponent": opp_name,
                         "skor": f"{gf_m} - {ga_m}",
@@ -2491,6 +2501,43 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                         "competition": comp,
                     }
                 )
+
+        # 6. Statistik detail pertandingan terakhir kita (team_match_stats) dalam 1x buka yang sama
+        tms_by_key: dict[tuple[str, Any, bool], dict[str, Any]] = {}
+        try:
+            if own_team_ids:
+                for tms in career_save.team_match_stats():
+                    if _safe_getattr(tms, "team_id") not in own_team_ids:
+                        continue
+                    t_date = str(_safe_getattr(tms, "date") or "")
+                    t_comp = _safe_getattr(tms, "competition_id")
+                    t_home = bool(_safe_getattr(tms, "is_home", False))
+                    p_att = int(_safe_getattr(tms, "passes_attempted", 0) or 0)
+                    p_cmp = int(_safe_getattr(tms, "passes_completed", 0) or 0)
+                    c_att = int(_safe_getattr(tms, "crosses_attempted", 0) or 0)
+                    c_cmp = int(_safe_getattr(tms, "crosses_completed", 0) or 0)
+                    tk_att = int(_safe_getattr(tms, "tackles_attempted", 0) or 0)
+                    tk_cmp = int(_safe_getattr(tms, "tackles_completed", 0) or 0)
+                    ar_att = int(_safe_getattr(tms, "aerial_challenges_attempted", 0) or 0)
+                    ar_won = int(_safe_getattr(tms, "headers_won", 0) or 0)
+                    tms_by_key[(t_date, t_comp, t_home)] = {
+                        "poss": int(_safe_getattr(tms, "possession_percent", 0) or 0),
+                        "shots": int(_safe_getattr(tms, "shots", 0) or 0),
+                        "sot": int(_safe_getattr(tms, "shots_on_target", 0) or 0),
+                        "outside_box": int(_safe_getattr(tms, "shots_outside_box", 0) or 0),
+                        "ccc": int(_safe_getattr(tms, "clear_cut_chances", 0) or 0),
+                        "xg": round(float(_safe_getattr(tms, "expected_goals", 0) or 0), 2),
+                        "pass_acc": round((p_cmp / p_att) * 100.0, 1) if p_att > 0 else 0.0,
+                        "cross_att": c_att,
+                        "cross_acc": round((c_cmp / c_att) * 100.0, 1) if c_att > 0 else 0.0,
+                        "tackle_acc": round((tk_cmp / tk_att) * 100.0, 1) if tk_att > 0 else 0.0,
+                        "header_acc": round((ar_won / ar_att) * 100.0, 1) if ar_att > 0 else 0.0,
+                        "fouls": int(_safe_getattr(tms, "fouls_made", 0) or 0),
+                        "yellows": int(_safe_getattr(tms, "yellow_cards", 0) or 0),
+                        "reds": int(_safe_getattr(tms, "red_cards", 0) or 0),
+                    }
+        except Exception:
+            tms_by_key = {}
 
     if merged_league:
         league_df = (
@@ -2507,11 +2554,39 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
         if upcoming_rows
         else pd.DataFrame()
     )
-    recent_own_df = (
-        pd.DataFrame(recent_rows).sort_values("_sort_date", ascending=False).drop(columns=["_sort_date"]).head(10).reset_index(drop=True)
-        if recent_rows
-        else pd.DataFrame()
-    )
+    if recent_rows:
+        recent_sorted = sorted(recent_rows, key=lambda r: r["_sort_date"] or datetime.min.date(), reverse=True)[:10]
+        enriched_recent: list[dict[str, Any]] = []
+        for r in recent_sorted:
+            stats_m = tms_by_key.get((r["date"], r["_comp_id"], r["_is_home"]), {})
+            rec_item = {
+                "date": r["date"],
+                "venue": r["venue"],
+                "opponent": r["opponent"],
+                "skor": r["skor"],
+                "hasil": r["hasil"],
+                "competition": r["competition"],
+                "gf": r["_gf"],
+                "ga": r["_ga"],
+                "poss": stats_m.get("poss"),
+                "shots": stats_m.get("shots"),
+                "sot": stats_m.get("sot"),
+                "outside_box": stats_m.get("outside_box"),
+                "ccc": stats_m.get("ccc"),
+                "xg": stats_m.get("xg"),
+                "pass_acc": stats_m.get("pass_acc"),
+                "cross_att": stats_m.get("cross_att"),
+                "cross_acc": stats_m.get("cross_acc"),
+                "tackle_acc": stats_m.get("tackle_acc"),
+                "header_acc": stats_m.get("header_acc"),
+                "fouls": stats_m.get("fouls"),
+                "yellows": stats_m.get("yellows"),
+                "reds": stats_m.get("reds"),
+            }
+            enriched_recent.append(rec_item)
+        recent_own_df = pd.DataFrame(enriched_recent)
+    else:
+        recent_own_df = pd.DataFrame()
 
     return {
         "df_squad": df_squad,
@@ -2530,6 +2605,127 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
 
 
 save_bundle: dict[str, Any] = {}
+
+
+def diagnose_own_recent_matches(
+    recent_df: pd.DataFrame,
+    season_stats_df: pd.DataFrame,
+) -> dict[str, Any]:
+    """Analisis otomatis kelemahan tim kita pada laga terakhir & daftar perbaikan taktik agar menang."""
+    weaknesses: list[str] = []
+    fixes: list[str] = []
+    if recent_df.empty:
+        return {"weaknesses": weaknesses, "fixes": fixes, "underperformers": pd.DataFrame(), "summary": {}}
+
+    last5 = recent_df.head(5).copy()
+    gf_tot = int(last5["gf"].sum()) if "gf" in last5.columns else 0
+    ga_tot = int(last5["ga"].sum()) if "ga" in last5.columns else 0
+    wins = int((last5["hasil"].astype(str).str.contains("M")).sum())
+    draws = int((last5["hasil"].astype(str).str.contains("S")).sum())
+    losses = int((last5["hasil"].astype(str).str.contains("K")).sum())
+    form_str = " - ".join(last5["hasil"].astype(str).tolist())
+
+    has_stats = "shots" in last5.columns and last5["shots"].notna().any()
+    stats_sub = last5[last5["shots"].notna()].copy() if has_stats else pd.DataFrame()
+
+    avg_poss = float(stats_sub["poss"].mean()) if not stats_sub.empty else 0.0
+    avg_shots = float(stats_sub["shots"].mean()) if not stats_sub.empty else 0.0
+    avg_sot = float(stats_sub["sot"].mean()) if not stats_sub.empty else 0.0
+    tot_xg = float(stats_sub["xg"].sum()) if not stats_sub.empty else 0.0
+    avg_xg = float(stats_sub["xg"].mean()) if not stats_sub.empty else 0.0
+    avg_pass = float(stats_sub["pass_acc"].mean()) if not stats_sub.empty else 0.0
+    avg_cross_acc = float(stats_sub["cross_acc"].mean()) if not stats_sub.empty else 0.0
+    avg_cross_att = float(stats_sub["cross_att"].mean()) if not stats_sub.empty else 0.0
+    avg_tackle = float(stats_sub["tackle_acc"].mean()) if not stats_sub.empty else 0.0
+    avg_header = float(stats_sub["header_acc"].mean()) if not stats_sub.empty else 0.0
+    avg_outside = float(stats_sub["outside_box"].mean()) if not stats_sub.empty else 0.0
+    avg_fouls = float(stats_sub["fouls"].mean()) if not stats_sub.empty else 0.0
+    gf_stats = int(stats_sub["gf"].sum()) if not stats_sub.empty else gf_tot
+
+    # 1. Diagnosis Pertahanan
+    if ga_tot >= max(6, int(len(last5) * 1.4)):
+        weaknesses.append(f"Pertahanan bocor: kebobolan **{ga_tot} gol** dalam {len(last5)} laga terakhir (rata-rata {ga_tot / len(last5):.1f}/laga).")
+        fixes.append("**Perkuat transisi bertahan**: turunkan *Defensive Line* 1 tingkat ke *Standard*, dan pastikan ada 1 gelandang bertahan murni (*Anchor / DM Defend*).")
+
+    # 2. Diagnosis Finishing vs xG
+    if not stats_sub.empty:
+        sot_ratio = (avg_sot / avg_shots * 100.0) if avg_shots > 0 else 0.0
+        if gf_stats < tot_xg - 1.5:
+            weaknesses.append(f"Finishing tumpul: baru cetak **{gf_stats} gol** padahal **xG {tot_xg:.2f}** (buang peluang {tot_xg - gf_stats:.1f} gol).")
+            fixes.append("**Perbaiki penyelesaian akhir**: aktifkan *Work Ball Into Box*, fokuskan latihan mingguan ke *Chance Conversion*, dan mainkan penyerang dengan *Composure* & *Finishing* terbaik.")
+        if avg_shots > 0 and sot_ratio < 38.0:
+            weaknesses.append(f"Akurasi tembakan rendah: hanya **{sot_ratio:.0f}%** tembakan tepat sasaran ({avg_sot:.1f} dari {avg_shots:.1f}/laga).")
+            if avg_outside >= avg_shots * 0.4:
+                weaknesses.append(f"Terlalu banyak tembakan spekulasi dari luar kotak penalti (rata-rata **{avg_outside:.1f}/laga**).")
+            fixes.append("**Kurangi tembakan jarak jauh**: matikan *Shoot on Sight*, aktifkan *Work Ball Into Box*, dan beri instruksi *Shoot Less Often* ke gelandang/sayap yang *Long Shots*-nya rendah.")
+        if avg_xg < 1.15:
+            weaknesses.append(f"Peluang bersih minim: rata-rata **xG hanya {avg_xg:.2f}/laga**.")
+            fixes.append("**Tingkatkan kreativitas serangan**: naikkan *Mentality* ke **Positive**, aktifkan *Pass Into Space*, dan tambahkan 1 role kreatif (*Advanced Playmaker / Inside Forward Attack*).")
+        if avg_pass > 0 and avg_pass < 82.0:
+            weaknesses.append(f"Akurasi umpan kurang stabil (**{avg_pass:.1f}%**), bola terlalu cepat kembali ke lawan.")
+            fixes.append("**Stabilkan penguasaan bola**: turunkan *Tempo* 1 tingkat dan pakai *Shorter Passing* dengan *Play Out of Defence*.")
+        if avg_cross_att >= 14 and avg_cross_acc < 22.0:
+            weaknesses.append(f"Umpan silang kurang efektif: rata-rata **{avg_cross_att:.0f} crossing/laga** tapi akurasi hanya **{avg_cross_acc:.0f}%**.")
+            fixes.append("**Ubah tipe crossing**: ganti ke *Low Crosses* untuk striker cepat/pendek, atau kurangi crossing lewat *Work Ball Into Box*.")
+        if avg_header > 0 and avg_header < 46.0:
+            weaknesses.append(f"Kalah duel udara (**{avg_header:.0f}%** menang sundulan).")
+            fixes.append("**Hindari bola-bola atas**: mainkan umpan bawah (*Shorter Passing / Low Crosses*) dan pasang bek dengan *Jumping Reach* tertinggi saat melawan tim fisik.")
+        if avg_tackle > 0 and avg_tackle < 68.0:
+            weaknesses.append(f"Efektivitas tekel rendah (**{avg_tackle:.0f}%** sukses).")
+            fixes.append("**Rapikan pressing**: hindari *Get Stuck In* dan gunakan *Stay on Feet* agar bek tidak mudah dilewati.")
+        if avg_fouls >= 13.0:
+            weaknesses.append(f"Pelanggaran tinggi (rata-rata **{avg_fouls:.1f}/laga**), rawan kartu & gol bola mati lawan.")
+            fixes.append("**Kurangi pelanggaran tidak perlu**: aktifkan *Stay on Feet* dan turunkan intensitas pressing pada pemain dengan *Dirtiness/Aggression* tinggi.")
+
+    if not weaknesses:
+        weaknesses.append(f"Performa {len(last5)} laga terakhir cukup solid ({wins}M {draws}S {losses}K, gol {gf_tot}-{ga_tot}).")
+        fixes.append("**Pertahankan momentum**: jaga kebugaran lewat rotasi terukur di laga mudah dan pertahankan struktur taktik utama.")
+
+    # 3. Pemain yang perlu dievaluasi (rating rendah / sering blunder / finishing di bawah xG)
+    under_df = pd.DataFrame()
+    if not season_stats_df.empty:
+        st_overall = season_stats_df[season_stats_df["kind"] == "OVERALL"] if "kind" in season_stats_df.columns else season_stats_df
+        if st_overall.empty:
+            st_overall = season_stats_df
+        flagged = st_overall[
+            ((st_overall["apps"] >= 3) & (st_overall["avg_rating"] > 0) & (st_overall["avg_rating"] < 6.80))
+            | (st_overall["mistakes"] >= 2)
+            | ((st_overall["xg"] >= 2.0) & ((st_overall["goals"] - st_overall["xg"]) <= -1.5))
+        ].copy()
+        if not flagged.empty:
+            def _flag_reason(r: pd.Series) -> str:
+                rs: list[str] = []
+                if r["apps"] >= 3 and 0 < r["avg_rating"] < 6.80:
+                    rs.append(f"Rating rendah ({r['avg_rating']:.2f})")
+                if r["mistakes"] >= 2:
+                    rs.append(f"{int(r['mistakes'])} blunder berujung gol")
+                if r["xg"] >= 2.0 and (r["goals"] - r["xg"]) <= -1.5:
+                    rs.append(f"Finishing di bawah xG ({int(r['goals'])} gol / {r['xg']:.1f} xG)")
+                return " · ".join(rs)
+            flagged["catatan"] = flagged.apply(_flag_reason, axis=1)
+            under_df = flagged.sort_values(["mistakes", "avg_rating"], ascending=[False, True])[
+                ["name", "apps", "avg_rating", "goals", "xg", "mistakes", "catatan"]
+            ]
+
+    return {
+        "weaknesses": weaknesses,
+        "fixes": fixes,
+        "underperformers": under_df,
+        "summary": {
+            "matches": len(last5),
+            "form": form_str,
+            "gf": gf_tot,
+            "ga": ga_tot,
+            "has_stats": not stats_sub.empty,
+            "avg_poss": round(avg_poss, 1),
+            "avg_shots": round(avg_shots, 1),
+            "avg_sot": round(avg_sot, 1),
+            "tot_xg": round(tot_xg, 2),
+            "avg_pass": round(avg_pass, 1),
+            "avg_tackle": round(avg_tackle, 1),
+            "avg_header": round(avg_header, 1),
+        },
+    }
 
 
 if input_mode == "Baca File .fm (fmsave)":
@@ -3517,7 +3713,7 @@ with tab_match:
         recent_own_df = lf_data["recent_own_df"]
         club_map = lf_data["club_map"]
 
-        sub_opp, sub_league = st.tabs(["Analisis Lawan (Next Match)", "Klasemen & Jadwal"])
+        sub_opp, sub_self, sub_league = st.tabs(["Analisis Lawan (Next Match)", "Evaluasi Tim Kita", "Klasemen & Jadwal"])
 
         with sub_opp:
             # Deteksi lawan pertandingan berikutnya secara otomatis
@@ -3847,6 +4043,105 @@ with tab_match:
                                 _save_ai_chat_store(chat_store)
                                 st.session_state[chat_key] = []
                                 st.rerun()
+
+        with sub_self:
+            st.subheader(f"Evaluasi Performa & Kelemahan {club_label} (Laga Terakhir)")
+            if recent_own_df.empty:
+                st.info("Belum ada riwayat pertandingan terakhir yang dimainkan pada save `.fm` ini.")
+            else:
+                all_st_self = save_bundle.get("season_stats_all", pd.DataFrame()) if save_bundle else pd.DataFrame()
+                self_diag = diagnose_own_recent_matches(recent_own_df, all_st_self)
+                sm = self_diag["summary"]
+
+                ek1, ek2, ek3, ek4 = st.columns(4)
+                ek1.metric(f"Form {sm['matches']} Laga", sm["form"], f"Gol {sm['gf']} - {sm['ga']} ({sm['gf'] - sm['ga']:+d})")
+                if sm["has_stats"]:
+                    ek2.metric("Penguasaan & Umpan", f"{sm['avg_poss']:.0f}%", f"Akurasi umpan {sm['avg_pass']:.1f}%")
+                    ek3.metric("Tembakan & xG", f"{sm['avg_shots']:.1f}/laga", f"On Target {sm['avg_sot']:.1f} · xG {sm['tot_xg']:.1f}")
+                    ek4.metric("Duel Tekel & Udara", f"{sm['avg_tackle']:.0f}% tekel", f"Menang udara {sm['avg_header']:.0f}%")
+                else:
+                    ek2.metric("Rata-rata Gol", f"{sm['gf'] / max(1, sm['matches']):.2f}/laga")
+                    ek3.metric("Rata-rata Kebobolan", f"{sm['ga'] / max(1, sm['matches']):.2f}/laga")
+                    ek4.metric("Detail Match Stats", "Belum tersedia", "Mainkan laga untuk detail xG")
+
+                ec1, ec2 = st.columns(2)
+                with ec1:
+                    st.subheader("Kelemahan Kita di Laga Terakhir")
+                    for w_item in self_diag["weaknesses"]:
+                        st.markdown(f"- {w_item}")
+                with ec2:
+                    st.subheader("Yang Harus Dibenahi Biar Menang")
+                    for f_item in self_diag["fixes"]:
+                        st.markdown(f"- {f_item}")
+
+                st.divider()
+                st.subheader("Detail Statistik Laga Terakhir Kita")
+                disp_cols = ["date", "venue", "opponent", "skor", "hasil", "competition"]
+                if sm["has_stats"]:
+                    disp_cols += ["poss", "shots", "sot", "xg", "pass_acc", "tackle_acc", "header_acc"]
+                st.dataframe(
+                    recent_own_df[[c for c in disp_cols if c in recent_own_df.columns]].head(8),
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "date": st.column_config.TextColumn("Tanggal"),
+                        "venue": st.column_config.TextColumn("Venue"),
+                        "opponent": st.column_config.TextColumn("Lawan"),
+                        "skor": st.column_config.TextColumn("Skor"),
+                        "hasil": st.column_config.TextColumn("Hasil"),
+                        "competition": st.column_config.TextColumn("Kompetisi"),
+                        "poss": st.column_config.NumberColumn("Poss %", format="%d%%"),
+                        "shots": st.column_config.NumberColumn("Shot", format="%d"),
+                        "sot": st.column_config.NumberColumn("OnT", format="%d"),
+                        "xg": st.column_config.NumberColumn("xG", format="%.2f"),
+                        "pass_acc": st.column_config.NumberColumn("Pass %", format="%.1f%%"),
+                        "tackle_acc": st.column_config.NumberColumn("Tekel %", format="%.0f%%"),
+                        "header_acc": st.column_config.NumberColumn("Udara %", format="%.0f%%"),
+                    },
+                )
+
+                if not self_diag["underperformers"].empty:
+                    st.subheader("Pemain yang Perlu Dievaluasi / Dirotasi")
+                    st.dataframe(
+                        self_diag["underperformers"],
+                        width="stretch",
+                        hide_index=True,
+                        column_config={
+                            "name": st.column_config.TextColumn("Pemain"),
+                            "apps": st.column_config.NumberColumn("Main", format="%d"),
+                            "avg_rating": st.column_config.ProgressColumn("Rating", min_value=5.5, max_value=8.5, format="%.2f"),
+                            "goals": st.column_config.NumberColumn("Gol", format="%d"),
+                            "xg": st.column_config.NumberColumn("xG", format="%.1f"),
+                            "mistakes": st.column_config.NumberColumn("Blunder", format="%d"),
+                            "catatan": st.column_config.TextColumn("Catatan Evaluasi"),
+                        },
+                    )
+
+                # Tombol 1-klik minta saran AI khusus evaluasi tim sendiri
+                st.divider()
+                if st.button("Minta Analisis & Solusi AI untuk Evaluasi Tim Kita", key="btn_ai_self_eval", type="primary"):
+                    self_ctx = (
+                        f"Kamu Asisten Manajer FM27 untuk klub {club_label}. Berikan evaluasi tajam & 4 langkah perbaikan konkret "
+                        f"(taktik, instruksi tim, role pemain, dan latihan mingguan) dalam bahasa Indonesia berdasarkan data laga terakhir:\n"
+                        f"- Form {sm['matches']} laga: {sm['form']} (Gol {sm['gf']} - Kebobolan {sm['ga']})\n"
+                        f"- Statistik rata-rata: Poss {sm['avg_poss']}%, Shot {sm['avg_shots']}, On Target {sm['avg_sot']}, "
+                        f"xG total {sm['tot_xg']}, Pass {sm['avg_pass']}%, Tekel {sm['avg_tackle']}%, Udara {sm['avg_header']}%\n"
+                        f"- Kelemahan terdeteksi: {'; '.join(self_diag['weaknesses'])}\n"
+                        f"- Saran awal: {'; '.join(self_diag['fixes'])}\n"
+                    )
+                    with st.spinner("Asisten AI sedang menganalisis pertandingan terakhir kita..."):
+                        ai_self_reply = _ask_tactical_ai(
+                            f"Apa kelemahan utama {club_label} di laga terakhir dan perubahan taktik apa yang harus segera dilakukan agar menang?",
+                            self_ctx,
+                            [],
+                            gemini_api_key,
+                            {"squad_advice": "", "key_threats": pd.DataFrame(), "weaknesses": self_diag["weaknesses"], "counter_tips": self_diag["fixes"]},
+                        )
+                    st.session_state["ai_self_eval_reply"] = ai_self_reply
+
+                if st.session_state.get("ai_self_eval_reply"):
+                    with st.chat_message("assistant"):
+                        st.markdown(st.session_state["ai_self_eval_reply"])
 
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
