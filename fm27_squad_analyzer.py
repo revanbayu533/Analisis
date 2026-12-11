@@ -2120,10 +2120,416 @@ def _detect_default_fm_dir() -> str:
     return ""
 
 
-@st.cache_data(show_spinner=False)
-def _load_players_cached(save_path: str, club_uid: int | None, _mtime: float) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
-    """Wrapper cache agar pembacaan file .fm cepat saat ganti tab atau dibuka dari HP."""
-    return extract_players_from_fmsave(save_path, club_uid=club_uid)
+@st.cache_data(show_spinner=False, max_entries=2)
+def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float) -> dict[str, Any]:
+    """Buka file .fm HANYA SEKALI untuk membaca skuad, taktik, statistik musim, klasemen, dan jadwal sekaligus."""
+    empty_bundle: dict[str, Any] = {
+        "df_squad": pd.DataFrame(),
+        "clubs": [],
+        "saved_tactics": [],
+        "season_stats_all": pd.DataFrame(),
+        "lf_data": {
+            "game_date": None,
+            "league_name": "",
+            "league_df": pd.DataFrame(),
+            "upcoming_df": pd.DataFrame(),
+            "recent_own_df": pd.DataFrame(),
+            "club_map": {},
+        },
+    }
+    if not FMSAVE_AVAILABLE or not save_path or not os.path.exists(save_path):
+        return empty_bundle
+
+    attr_names = [
+        "crossing", "dribbling", "finishing", "first_touch", "free_kick_taking",
+        "heading", "long_shots", "long_throws", "marking", "passing",
+        "penalty_taking", "tackling", "technique",
+        "aggression", "anticipation", "bravery", "composure", "concentration",
+        "decisions", "determination", "flair", "leadership", "off_the_ball",
+        "positioning", "teamwork", "vision", "work_rate",
+        "acceleration", "agility", "balance", "jumping_reach", "natural_fitness",
+        "pace", "stamina", "strength",
+        "aerial_reach", "command_of_area", "communication", "eccentricity",
+        "handling", "kicking", "one_on_ones", "punching", "reflexes",
+        "rushing_out", "throwing",
+        "consistency", "important_matches", "injury_proneness", "versatility", "dirtiness",
+    ]
+
+    with fmsave.open(save_path) as career_save:
+        # 1. Klub yang dikelola
+        managed = list(career_save.managed_clubs() or [])
+        clubs_info = [
+            {
+                "club_uid": _safe_getattr(c, "club_uid"),
+                "name": str(
+                    _safe_getattr(c, "club_name")
+                    or _safe_getattr(c, "club_short_name")
+                    or _safe_getattr(c, "name")
+                    or f"Club {_safe_getattr(c, 'club_uid')}"
+                ),
+            }
+            for c in managed
+        ]
+        target_uid = club_uid if club_uid is not None else (clubs_info[0]["club_uid"] if clubs_info else None)
+
+        # 2. Pemain klub
+        players_table = career_save.players()
+        if target_uid is not None:
+            players_table = players_table.where(club_uid=target_uid)
+
+        player_rows: list[dict[str, Any]] = []
+        for p in players_table:
+            ca = _safe_getattr(p, "ability.current", _safe_getattr(p, "ca", 0))
+            pa = _safe_getattr(p, "ability.potential", _safe_getattr(p, "pa", 0))
+            pos_raw = _format_positions(p)
+            wage = _safe_getattr(p, "contract.wage", _safe_getattr(p, "wage", 0)) or 0
+            contract_end = (
+                _safe_getattr(p, "contract.end")
+                or _safe_getattr(p, "contract.expires")
+                or _safe_getattr(p, "contract_expires")
+                or ""
+            )
+            value = (
+                _safe_getattr(p, "transfer_value")
+                or _safe_getattr(p, "value")
+                or _safe_getattr(p, "market_value")
+                or 0
+            )
+            nationality = _safe_getattr(p, "nationality")
+            if not nationality:
+                nation_id = _safe_getattr(p, "nation_id")
+                nationality = f"Nation {nation_id}" if nation_id is not None else ""
+            team_slot = _safe_getattr(p, "team_slot")
+            on_loan = bool(_safe_getattr(p, "on_loan", False) or False)
+
+            row: dict[str, Any] = {
+                "name": str(_safe_getattr(p, "name", "Unknown") or "Unknown"),
+                "age": int(_safe_getattr(p, "age", 0) or 0),
+                "nationality": str(nationality),
+                "team_slot": team_slot,
+                "team": _format_team_label(team_slot),
+                "on_loan": on_loan,
+                "position": pos_raw,
+                "pos_group": _normalize_position_group(pos_raw),
+                "ca": int(ca or 0),
+                "pa": int(pa or 0),
+                "wage_pw": float(wage or 0),
+                "contract_expires": str(contract_end or ""),
+                "market_value": float(value or 0),
+            }
+            for attr in attr_names:
+                val = _safe_getattr(p, f"attributes.{attr}", _safe_getattr(p, attr, 0))
+                row[attr] = int(val or 0)
+            player_rows.append(row)
+
+        df_squad = pd.DataFrame(player_rows)
+        if not df_squad.empty:
+            df_squad["headroom"] = df_squad["pa"] - df_squad["ca"]
+
+        # 3. Taktik aktif klub
+        saved_tactics: list[dict[str, Any]] = []
+        try:
+            tactics_table = career_save.tactics()
+            if target_uid is not None:
+                tactics_table = tactics_table.where(club_uid=target_uid)
+            for t in tactics_table:
+                if _safe_getattr(t, "team_slot") not in (0, None):
+                    continue
+                mentality_obj = _safe_getattr(t, "mentality")
+                mentality_val = getattr(mentality_obj, "value", mentality_obj)
+                mentality_name = getattr(mentality_val, "name", str(mentality_val or "Unknown")).replace("_", " ").title()
+                slots_list: list[dict[str, str]] = []
+                for s in (_safe_getattr(t, "slots") or []):
+                    in_pos = [
+                        getattr(getattr(pos_item, "value", pos_item), "name", str(pos_item)).replace("_", " ").title()
+                        for pos_item in (_safe_getattr(s, "in_possession_positions") or [])
+                    ]
+                    out_pos = [
+                        getattr(getattr(pos_item, "value", pos_item), "name", str(pos_item)).replace("_", " ").title()
+                        for pos_item in (_safe_getattr(s, "out_of_possession_positions") or [])
+                    ]
+                    slots_list.append(
+                        {
+                            "slot": f"#{_safe_getattr(s, 'number', '')}",
+                            "in_possession_pos": ", ".join(in_pos) or "-",
+                            "in_possession_role": str(_safe_getattr(s, "in_possession_role") or "-"),
+                            "out_of_possession_pos": ", ".join(out_pos) or "-",
+                            "out_of_possession_role": str(_safe_getattr(s, "out_of_possession_role") or "-"),
+                        }
+                    )
+                saved_tactics.append(
+                    {
+                        "name": str(_safe_getattr(t, "name") or f"Taktik #{_safe_getattr(t, 'index', 0)}"),
+                        "style_name": str(_safe_getattr(t, "style_name") or "-"),
+                        "mentality": mentality_name,
+                        "slots": slots_list,
+                    }
+                )
+        except Exception:
+            saved_tactics = []
+
+        # 4. Statistik performa musim (semua cakupan sekaligus)
+        stats_rows: list[dict[str, Any]] = []
+        try:
+            stats_table = career_save.player_season_stats()
+            if target_uid is not None:
+                stats_table = stats_table.where(club_uid=target_uid)
+            for s in stats_table:
+                if _safe_getattr(s, "team_slot") not in (0, None):
+                    continue
+                k_obj = _safe_getattr(s, "kind")
+                k_str = getattr(k_obj, "name", str(k_obj or "")).upper()
+                starts = int(_safe_getattr(s, "starts", 0) or 0)
+                subs = int(_safe_getattr(s, "substitute_appearances", 0) or 0)
+                apps = starts + subs
+                minutes = int(_safe_getattr(s, "minutes", 0) or 0)
+                if apps == 0 and minutes == 0:
+                    continue
+                rating = _safe_getattr(s, "average_rating")
+                stats_rows.append(
+                    {
+                        "kind": k_str,
+                        "name": str(_safe_getattr(s, "player_name", "Unknown") or "Unknown"),
+                        "apps": apps,
+                        "starts": starts,
+                        "subs": subs,
+                        "minutes": minutes,
+                        "avg_rating": round(float(rating), 2) if rating is not None else 0.0,
+                        "goals": int(_safe_getattr(s, "goals", 0) or 0),
+                        "assists": int(_safe_getattr(s, "assists", 0) or 0),
+                        "xg": round(float(_safe_getattr(s, "expected_goals", 0) or 0), 2),
+                        "xa": round(float(_safe_getattr(s, "expected_assists", 0) or 0), 2),
+                        "potm": int(_safe_getattr(s, "player_of_the_match", 0) or 0),
+                        "key_passes": int(_safe_getattr(s, "key_passes", 0) or 0),
+                        "tackles": int(_safe_getattr(s, "tackles_completed", 0) or 0),
+                        "interceptions": int(_safe_getattr(s, "interceptions", 0) or 0),
+                        "clean_sheets": int(_safe_getattr(s, "clean_sheets", 0) or 0),
+                        "yellow_cards": int(_safe_getattr(s, "yellow_cards", 0) or 0),
+                        "red_cards": int(_safe_getattr(s, "red_cards", 0) or 0),
+                        "mistakes": int(_safe_getattr(s, "mistakes_leading_to_goal", 0) or 0),
+                    }
+                )
+        except Exception:
+            stats_rows = []
+        season_stats_all = pd.DataFrame(stats_rows) if stats_rows else pd.DataFrame()
+
+        # 5. Klasemen liga, kompetisi & jadwal
+        info = career_save.info
+        game_date = _safe_getattr(info, "game_date")
+        comp_db_map: dict[int, tuple[int | None, str | None]] = {
+            int(_safe_getattr(c, "id")): (_safe_getattr(c, "database_id"), _safe_getattr(c, "name"))
+            for c in career_save.competitions()
+            if _safe_getattr(c, "id") is not None
+        }
+
+        league_name = ""
+        main_comp_id: int | None = None
+        league_rows_by_uid: dict[int, dict[str, Any]] = {}
+        club_map: dict[str, int] = {}
+
+        for tbl in career_save.league_tables():
+            rows_in_tbl = list(_safe_getattr(tbl, "rows") or [])
+            has_club = any(
+                _safe_getattr(r, "club_uid") == target_uid and _safe_getattr(r, "team_slot") in (0, None)
+                for r in rows_in_tbl
+            )
+            if has_club and main_comp_id is None:
+                main_comp_id = _safe_getattr(tbl, "competition_id")
+                league_name = _resolve_competition_name(
+                    main_comp_id, _safe_getattr(tbl, "competition_name"), comp_db_map
+                )
+                for r in rows_in_tbl:
+                    c_uid = _safe_getattr(r, "club_uid")
+                    c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
+                    gf = int(_safe_getattr(r, "goals_for", 0) or 0)
+                    ga = int(_safe_getattr(r, "goals_against", 0) or 0)
+                    if c_uid is not None:
+                        if c_uid != target_uid:
+                            club_map[c_name] = int(c_uid)
+                        league_rows_by_uid[int(c_uid)] = {
+                            "club": c_name,
+                            "club_uid": int(c_uid),
+                            "played": int(_safe_getattr(r, "played", 0) or 0),
+                            "won": int(_safe_getattr(r, "won", 0) or 0),
+                            "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
+                            "lost": int(_safe_getattr(r, "lost", 0) or 0),
+                            "gf": gf,
+                            "ga": ga,
+                            "gd": gf - ga,
+                            "points": int(_safe_getattr(r, "points", 0) or 0),
+                        }
+
+        all_fixtures = list(career_save.fixtures())
+        current_season_year: int | None = None
+        if main_comp_id is not None:
+            season_years = [
+                int(_safe_getattr(fx, "season_start_year"))
+                for fx in all_fixtures
+                if _safe_getattr(fx, "competition_id") == main_comp_id
+                and _safe_getattr(fx, "season_start_year") is not None
+            ]
+            if season_years:
+                current_season_year = max(season_years)
+            elif game_date is not None:
+                current_season_year = game_date.year if game_date.month >= 7 else game_date.year - 1
+
+        fx_standings: dict[int, dict[str, Any]] = {}
+        if main_comp_id is not None:
+            for fx in all_fixtures:
+                if _safe_getattr(fx, "competition_id") != main_comp_id:
+                    continue
+                fx_sy = _safe_getattr(fx, "season_start_year")
+                if current_season_year is not None and fx_sy is not None and int(fx_sy) != current_season_year:
+                    continue
+                h_uid = _safe_getattr(fx, "home_club_uid")
+                a_uid = _safe_getattr(fx, "away_club_uid")
+                h_name = str(_safe_getattr(fx, "home_club_name") or f"Club {h_uid}")
+                a_name = str(_safe_getattr(fx, "away_club_name") or f"Club {a_uid}")
+                if h_uid is None or a_uid is None:
+                    continue
+                for uid_k, nm_k in [(int(h_uid), h_name), (int(a_uid), a_name)]:
+                    if uid_k not in fx_standings:
+                        fx_standings[uid_k] = {
+                            "club": nm_k,
+                            "club_uid": uid_k,
+                            "played": 0,
+                            "won": 0,
+                            "drawn": 0,
+                            "lost": 0,
+                            "gf": 0,
+                            "ga": 0,
+                            "gd": 0,
+                            "points": 0,
+                        }
+                    if uid_k != target_uid:
+                        club_map[nm_k] = uid_k
+                if bool(_safe_getattr(fx, "played", False)):
+                    hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
+                    ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
+                    hs, as_ = fx_standings[int(h_uid)], fx_standings[int(a_uid)]
+                    hs["played"] += 1
+                    as_["played"] += 1
+                    hs["gf"] += hg
+                    hs["ga"] += ag
+                    as_["gf"] += ag
+                    as_["ga"] += hg
+                    if hg > ag:
+                        hs["won"] += 1
+                        hs["points"] += 3
+                        as_["lost"] += 1
+                    elif hg < ag:
+                        as_["won"] += 1
+                        as_["points"] += 3
+                        hs["lost"] += 1
+                    else:
+                        hs["drawn"] += 1
+                        as_["drawn"] += 1
+                        hs["points"] += 1
+                        as_["points"] += 1
+                    hs["gd"] = hs["gf"] - hs["ga"]
+                    as_["gd"] = as_["gf"] - as_["ga"]
+
+        merged_league: dict[int, dict[str, Any]] = {}
+        for uid_k, row_fx in fx_standings.items():
+            merged_league[uid_k] = league_rows_by_uid.get(uid_k, row_fx)
+        for uid_k, row_lt in league_rows_by_uid.items():
+            if uid_k not in merged_league:
+                merged_league[uid_k] = row_lt
+
+        upcoming_rows: list[dict[str, Any]] = []
+        recent_rows: list[dict[str, Any]] = []
+        for fx in all_fixtures:
+            h_uid = _safe_getattr(fx, "home_club_uid")
+            a_uid = _safe_getattr(fx, "away_club_uid")
+            h_slot = _safe_getattr(fx, "home_team_slot")
+            a_slot = _safe_getattr(fx, "away_team_slot")
+            is_home = (h_uid == target_uid and h_slot in (0, None))
+            is_away = (a_uid == target_uid and a_slot in (0, None))
+            if not (is_home or is_away):
+                continue
+
+            fx_date = _safe_getattr(fx, "date")
+            comp = _resolve_competition_name(
+                _safe_getattr(fx, "competition_id"), _safe_getattr(fx, "competition_name"), comp_db_map
+            )
+            opp_uid = a_uid if is_home else h_uid
+            opp_name = str(
+                (_safe_getattr(fx, "away_club_name") if is_home else _safe_getattr(fx, "home_club_name"))
+                or f"Club {opp_uid}"
+            )
+            if opp_uid is not None and opp_uid != target_uid:
+                club_map[opp_name] = int(opp_uid)
+
+            is_neutral = bool(_safe_getattr(fx, "is_neutral_venue", False))
+            venue_label = "⚖️ Netral" if is_neutral else ("🏠 Home" if is_home else "✈️ Away")
+            if not bool(_safe_getattr(fx, "played", False)):
+                if game_date is not None and fx_date is not None and fx_date < game_date:
+                    continue
+                upcoming_rows.append(
+                    {
+                        "date": str(fx_date or ""),
+                        "_sort_date": fx_date,
+                        "venue": venue_label,
+                        "opponent": opp_name,
+                        "opponent_uid": opp_uid,
+                        "competition": comp,
+                    }
+                )
+            else:
+                hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
+                ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
+                gf_m, ga_m = (hg, ag) if is_home else (ag, hg)
+                res = "🟢 M" if gf_m > ga_m else ("🟡 S" if gf_m == ga_m else "🔴 K")
+                recent_rows.append(
+                    {
+                        "date": str(fx_date or ""),
+                        "_sort_date": fx_date,
+                        "venue": venue_label,
+                        "opponent": opp_name,
+                        "skor": f"{gf_m} - {ga_m}",
+                        "hasil": res,
+                        "competition": comp,
+                    }
+                )
+
+    if merged_league:
+        league_df = (
+            pd.DataFrame(list(merged_league.values()))
+            .sort_values(["points", "gd", "gf", "club"], ascending=[False, False, False, True])
+            .reset_index(drop=True)
+        )
+        league_df.insert(0, "pos", range(1, len(league_df) + 1))
+    else:
+        league_df = pd.DataFrame()
+
+    upcoming_df = (
+        pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
+        if upcoming_rows
+        else pd.DataFrame()
+    )
+    recent_own_df = (
+        pd.DataFrame(recent_rows).sort_values("_sort_date", ascending=False).drop(columns=["_sort_date"]).head(10).reset_index(drop=True)
+        if recent_rows
+        else pd.DataFrame()
+    )
+
+    return {
+        "df_squad": df_squad,
+        "clubs": clubs_info,
+        "saved_tactics": saved_tactics,
+        "season_stats_all": season_stats_all,
+        "lf_data": {
+            "game_date": str(game_date) if game_date else None,
+            "league_name": league_name,
+            "league_df": league_df,
+            "upcoming_df": upcoming_df,
+            "recent_own_df": recent_own_df,
+            "club_map": dict(sorted(club_map.items())),
+        },
+    }
+
+
+save_bundle: dict[str, Any] = {}
 
 
 if input_mode == "Baca File .fm (fmsave)":
@@ -2185,14 +2591,17 @@ if input_mode == "Baca File .fm (fmsave)":
         if target_path:
             try:
                 file_mtime = os.path.getmtime(target_path) if os.path.exists(target_path) else 0.0
-                with st.spinner("Membaca save FM27 dengan fmsave..."):
-                    df_squad, clubs = _load_players_cached(target_path, None, file_mtime)
+                with st.spinner("Membaca save FM27 (1x baca cepat)..."):
+                    save_bundle = _load_save_bundle_cached(target_path, None, file_mtime)
+                df_squad = save_bundle["df_squad"]
+                clubs = save_bundle["clubs"]
                 if clubs:
                     club_names = {c["name"]: c["club_uid"] for c in clubs}
                     selected_club = st.sidebar.selectbox("Pilih Klub yang Dikelola", list(club_names.keys()))
                     active_club_uid = club_names[selected_club] if selected_club else clubs[0]["club_uid"]
                     if selected_club and club_names[selected_club] != clubs[0]["club_uid"]:
-                        df_squad, _ = _load_players_cached(target_path, club_names[selected_club], file_mtime)
+                        save_bundle = _load_save_bundle_cached(target_path, club_names[selected_club], file_mtime)
+                        df_squad = save_bundle["df_squad"]
                     club_label = selected_club
             except Exception as exc:
                 st.sidebar.error(f"Gagal membaca file save: {exc}")
@@ -2908,7 +3317,7 @@ with tab_tactics:
         st.divider()
         st.subheader("Taktik Aktif di Save FM27")
         try:
-            saved_tactics = extract_saved_tactics_from_fmsave(active_save_path, active_club_uid)
+            saved_tactics = save_bundle.get("saved_tactics", []) if save_bundle else extract_saved_tactics_from_fmsave(active_save_path, active_club_uid)
             if not saved_tactics:
                 st.info("Belum ada data taktik tim utama yang terbaca dari save `.fm` ini.")
             else:
@@ -3019,7 +3428,15 @@ with tab_perf:
         chosen_kind = kind_options[chosen_kind_label]
 
         if active_save_path:
-            stats_df = extract_season_stats_from_fmsave(active_save_path, active_club_uid, kind_name=chosen_kind)
+            all_st = save_bundle.get("season_stats_all", pd.DataFrame()) if save_bundle else pd.DataFrame()
+            if not all_st.empty:
+                stats_df = (
+                    all_st[all_st["kind"] == chosen_kind].sort_values(["avg_rating", "goals"], ascending=False).reset_index(drop=True)
+                    if chosen_kind != "ALL"
+                    else all_st.sort_values(["avg_rating", "goals"], ascending=False).reset_index(drop=True)
+                )
+            else:
+                stats_df = pd.DataFrame()
         elif input_mode == "Data Demo (Simulasi)":
             stats_df = build_demo_season_stats()
         else:
@@ -3094,7 +3511,7 @@ with tab_match:
             "file `.fm` lokal kamu. Masukkan path folder/file `.fm` di sidebar untuk mengaktifkannya."
         )
     else:
-        lf_data = extract_league_and_fixtures_from_fmsave(active_save_path, active_club_uid)
+        lf_data = save_bundle.get("lf_data") if save_bundle else extract_league_and_fixtures_from_fmsave(active_save_path, active_club_uid)
         league_df = lf_data["league_df"]
         upcoming_df = lf_data["upcoming_df"]
         recent_own_df = lf_data["recent_own_df"]
@@ -3153,8 +3570,24 @@ with tab_match:
                     for pg in ["GK", "DF", "MF", "FW"]
                 )
                 opp_uid = club_map[selected_opp_name]
-                with st.spinner(f"Menganalisis kekuatan & kelemahan {selected_opp_name}..."):
-                    opp_report = analyze_opponent_from_fmsave(active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs)
+                opp_cache_key = f"loaded_opp_{active_save_path}_{opp_uid}"
+                load_opp_btn = st.button(
+                    f"Analisis Lawan: {selected_opp_name}",
+                    key=f"btn_load_opp_{opp_uid}",
+                    type="primary",
+                )
+                if load_opp_btn:
+                    st.session_state[opp_cache_key] = True
+
+                opp_report = None
+                if st.session_state.get(opp_cache_key):
+                    with st.spinner(f"Menganalisis kekuatan & kelemahan {selected_opp_name}..."):
+                        opp_report = analyze_opponent_from_fmsave(active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs)
+                else:
+                    st.info(
+                        f"Klik **Analisis Lawan: {selected_opp_name}** di atas untuk memuat laporan lawan, duel 2 formasi, dan Chat AI "
+                        "(dibuat on-demand agar loading awal aplikasi tetap cepat saat FM27 sedang berjalan)."
+                    )
 
                 if opp_report:
                     # KPI Ringkas Lawan
