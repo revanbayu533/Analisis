@@ -1493,11 +1493,90 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                     }
                 )
 
-    upcoming_df = (
-        pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
-        if upcoming_rows
-        else pd.DataFrame()
-    )
+    if upcoming_rows:
+        up_sorted = sorted(upcoming_rows, key=lambda r: r["_sort_date"] or datetime.max.date())[:15]
+        own_rep = club_rep_map.get(int(target_uid), 8000) if target_uid is not None else 8000
+
+        # Tandai laga mana yang krusial agar bisa cek apakah laga sebelumnya butuh hemat stamina
+        def _is_big_match(item: dict[str, Any]) -> bool:
+            c_low = str(item["competition"]).lower()
+            o_uid = item.get("opponent_uid")
+            o_rep = club_rep_map.get(int(o_uid), 0) if o_uid is not None else 0
+            o_pos = dom_pos_map.get(int(o_uid), 99) if o_uid is not None else 99
+            return ("champions league" in c_low) or (o_rep >= own_rep - 650) or (o_pos <= 6)
+
+        enriched_up: list[dict[str, Any]] = []
+        for idx_u, item in enumerate(up_sorted):
+            cur_dt = item["_sort_date"]
+            prev_dt = up_sorted[idx_u - 1]["_sort_date"] if idx_u > 0 else None
+            next_item = up_sorted[idx_u + 1] if idx_u + 1 < len(up_sorted) else None
+            next_dt = next_item["_sort_date"] if next_item else None
+
+            rest_days = (cur_dt - prev_dt).days if (cur_dt and prev_dt) else None
+            days_to_next = (next_dt - cur_dt).days if (cur_dt and next_dt) else None
+            jeda_str = f"{rest_days} hr" if rest_days is not None else "-"
+
+            c_low = str(item["competition"]).lower()
+            o_uid = item.get("opponent_uid")
+            o_rep = club_rep_map.get(int(o_uid), 0) if o_uid is not None else 0
+            o_pos = dom_pos_map.get(int(o_uid), 99) if o_uid is not None else 99
+            rep_gap = own_rep - o_rep if o_rep > 0 else 0
+            is_home_m = item["venue"] == "Home"
+            next_is_big_soon = bool(next_item and days_to_next is not None and days_to_next <= 4 and _is_big_match(next_item))
+
+            if "friendly" in c_low:
+                plan = "Rotasi Penuh"
+                reason = "Laga uji coba — cocok untuk kebugaran & pemain muda"
+            elif "champions league" in c_low or "community shield" in c_low or "super cup" in c_low:
+                if o_rep > 0 and rep_gap >= 1600 and is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = "Laga Eropa kandang lawan reputasi lebih rendah"
+                else:
+                    plan = "Full Tim"
+                    reason = "Laga krusial Eropa / trofi"
+            elif "carabao" in c_low or "efl trophy" in c_low or "fa cup" in c_low:
+                if o_rep > 0 and rep_gap <= 600:
+                    plan = "Full Tim"
+                    reason = "Laga piala melawan tim papan atas"
+                else:
+                    plan = "Bisa Rotasi"
+                    reason = "Laga piala domestik — ideal untuk Tim Rotasi"
+            elif o_rep > 0 and (rep_gap <= 600 or o_pos <= 6):
+                plan = "Full Tim"
+                reason = "Lawan kuat / papan atas"
+            elif o_rep > 0 and (rep_gap >= 1450 or o_pos >= 15):
+                if next_is_big_soon:
+                    plan = "Bisa Rotasi"
+                    reason = f"Lawan papan bawah & {days_to_next} hr lagi laga besar"
+                else:
+                    plan = "Bisa Rotasi" if is_home_m else "Rotasi Ringan"
+                    reason = "Lawan di bawah level kita"
+            else:
+                if next_is_big_soon and is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = f"Hemat tenaga ({days_to_next} hr sebelum laga besar)"
+                elif is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = "Laga kandang menengah — inti + 2–3 rotasi"
+                else:
+                    plan = "Full Tim"
+                    reason = "Laga tandang menengah — rawan terpeleset"
+
+            enriched_up.append(
+                {
+                    "date": item["date"],
+                    "venue": item["venue"],
+                    "opponent": item["opponent"],
+                    "opponent_uid": o_uid,
+                    "competition": item["competition"],
+                    "jeda": jeda_str,
+                    "skuad_plan": plan,
+                    "alasan_plan": reason,
+                }
+            )
+        upcoming_df = pd.DataFrame(enriched_up)
+    else:
+        upcoming_df = pd.DataFrame()
     recent_own_df = (
         pd.DataFrame(recent_rows).sort_values("_sort_date", ascending=False).drop(columns=["_sort_date"]).head(10).reset_index(drop=True)
         if recent_rows
@@ -2550,6 +2629,24 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                     }
                 )
 
+        # Reputasi klub untuk menentukan lawan berat vs ringan (perencanaan Full Tim vs Rotasi)
+        club_rep_map: dict[int, int] = {}
+        try:
+            for cl in career_save.clubs():
+                c_uid = _safe_getattr(cl, "uid")
+                c_rep = int(_safe_getattr(cl, "reputation", 0) or 0)
+                if c_uid is not None:
+                    club_rep_map[int(c_uid)] = c_rep
+        except Exception:
+            club_rep_map = {}
+
+        # Posisi klasemen domestik untuk bantu deteksi lawan papan atas vs papan bawah
+        dom_pos_map: dict[int, int] = {}
+        if not league_df.empty and "club_uid" in league_df.columns:
+            for _, lr_tmp in league_df.iterrows():
+                if pd.notna(lr_tmp["club_uid"]):
+                    dom_pos_map[int(lr_tmp["club_uid"])] = int(lr_tmp["pos"])
+
         # 6. Statistik detail pertandingan terakhir kita (team_match_stats) dalam 1x buka yang sama
         tms_by_key: dict[tuple[str, Any, bool], dict[str, Any]] = {}
         try:
@@ -2587,11 +2684,90 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
         except Exception:
             tms_by_key = {}
 
-    upcoming_df = (
-        pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
-        if upcoming_rows
-        else pd.DataFrame()
-    )
+    if upcoming_rows:
+        up_sorted = sorted(upcoming_rows, key=lambda r: r["_sort_date"] or datetime.max.date())[:15]
+        own_rep = club_rep_map.get(int(target_uid), 8000) if target_uid is not None else 8000
+
+        # Tandai laga mana yang krusial agar bisa cek apakah laga sebelumnya butuh hemat stamina
+        def _is_big_match(item: dict[str, Any]) -> bool:
+            c_low = str(item["competition"]).lower()
+            o_uid = item.get("opponent_uid")
+            o_rep = club_rep_map.get(int(o_uid), 0) if o_uid is not None else 0
+            o_pos = dom_pos_map.get(int(o_uid), 99) if o_uid is not None else 99
+            return ("champions league" in c_low) or (o_rep >= own_rep - 650) or (o_pos <= 6)
+
+        enriched_up: list[dict[str, Any]] = []
+        for idx_u, item in enumerate(up_sorted):
+            cur_dt = item["_sort_date"]
+            prev_dt = up_sorted[idx_u - 1]["_sort_date"] if idx_u > 0 else None
+            next_item = up_sorted[idx_u + 1] if idx_u + 1 < len(up_sorted) else None
+            next_dt = next_item["_sort_date"] if next_item else None
+
+            rest_days = (cur_dt - prev_dt).days if (cur_dt and prev_dt) else None
+            days_to_next = (next_dt - cur_dt).days if (cur_dt and next_dt) else None
+            jeda_str = f"{rest_days} hr" if rest_days is not None else "-"
+
+            c_low = str(item["competition"]).lower()
+            o_uid = item.get("opponent_uid")
+            o_rep = club_rep_map.get(int(o_uid), 0) if o_uid is not None else 0
+            o_pos = dom_pos_map.get(int(o_uid), 99) if o_uid is not None else 99
+            rep_gap = own_rep - o_rep if o_rep > 0 else 0
+            is_home_m = item["venue"] == "Home"
+            next_is_big_soon = bool(next_item and days_to_next is not None and days_to_next <= 4 and _is_big_match(next_item))
+
+            if "friendly" in c_low:
+                plan = "Rotasi Penuh"
+                reason = "Laga uji coba — cocok untuk kebugaran & pemain muda"
+            elif "champions league" in c_low or "community shield" in c_low or "super cup" in c_low:
+                if o_rep > 0 and rep_gap >= 1600 and is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = "Laga Eropa kandang lawan reputasi lebih rendah"
+                else:
+                    plan = "Full Tim"
+                    reason = "Laga krusial Eropa / trofi"
+            elif "carabao" in c_low or "efl trophy" in c_low or "fa cup" in c_low:
+                if o_rep > 0 and rep_gap <= 600:
+                    plan = "Full Tim"
+                    reason = "Laga piala melawan tim papan atas"
+                else:
+                    plan = "Bisa Rotasi"
+                    reason = "Laga piala domestik — ideal untuk Tim Rotasi"
+            elif o_rep > 0 and (rep_gap <= 600 or o_pos <= 6):
+                plan = "Full Tim"
+                reason = "Lawan kuat / papan atas"
+            elif o_rep > 0 and (rep_gap >= 1450 or o_pos >= 15):
+                if next_is_big_soon:
+                    plan = "Bisa Rotasi"
+                    reason = f"Lawan papan bawah & {days_to_next} hr lagi laga besar"
+                else:
+                    plan = "Bisa Rotasi" if is_home_m else "Rotasi Ringan"
+                    reason = "Lawan di bawah level kita"
+            else:
+                if next_is_big_soon and is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = f"Hemat tenaga ({days_to_next} hr sebelum laga besar)"
+                elif is_home_m:
+                    plan = "Rotasi Ringan"
+                    reason = "Laga kandang menengah — inti + 2–3 rotasi"
+                else:
+                    plan = "Full Tim"
+                    reason = "Laga tandang menengah — rawan terpeleset"
+
+            enriched_up.append(
+                {
+                    "date": item["date"],
+                    "venue": item["venue"],
+                    "opponent": item["opponent"],
+                    "opponent_uid": o_uid,
+                    "competition": item["competition"],
+                    "jeda": jeda_str,
+                    "skuad_plan": plan,
+                    "alasan_plan": reason,
+                }
+            )
+        upcoming_df = pd.DataFrame(enriched_up)
+    else:
+        upcoming_df = pd.DataFrame()
     if recent_rows:
         recent_sorted = sorted(recent_rows, key=lambda r: r["_sort_date"] or datetime.min.date(), reverse=True)[:10]
         enriched_recent: list[dict[str, Any]] = []
@@ -4386,21 +4562,53 @@ with tab_match:
                     key="schedule_comp_filter",
                 )
 
-                st.subheader("Jadwal Pertandingan Berikutnya")
+                st.subheader("Jadwal & Rencana Rotasi Skuad")
                 up_view = upcoming_df if comp_filter == "Semua Kompetisi" or upcoming_df.empty else upcoming_df[upcoming_df["competition"] == comp_filter]
                 if up_view.empty:
                     st.info("Tidak ada jadwal pertandingan mendatang pada kompetisi ini.")
                 else:
-                    st.dataframe(
-                        up_view[["date", "venue", "opponent", "competition"]],
-                        width="stretch",
-                        hide_index=True,
-                        column_config={
-                            "date": st.column_config.TextColumn("Tanggal"),
-                            "venue": st.column_config.TextColumn("Venue"),
-                            "opponent": st.column_config.TextColumn("Lawan"),
-                            "competition": st.column_config.TextColumn("Kompetisi"),
-                        },
+                    if "skuad_plan" in up_view.columns:
+                        n_full = int((up_view["skuad_plan"] == "Full Tim").sum())
+                        n_ringan = int((up_view["skuad_plan"] == "Rotasi Ringan").sum())
+                        n_rot = int(up_view["skuad_plan"].isin(["Bisa Rotasi", "Rotasi Penuh"]).sum())
+                        st.caption(f"Full Tim: **{n_full}** laga · Rotasi Ringan: **{n_ringan}** laga · Bisa Rotasi: **{n_rot}** laga")
+
+                    up_rows_html: list[str] = []
+                    for _, ur in up_view.iterrows():
+                        plan_txt = str(ur.get("skuad_plan", "Full Tim"))
+                        if plan_txt == "Full Tim":
+                            p_badge = "<span style='background:rgba(244,63,94,0.18);color:#fb7185;border:1px solid rgba(244,63,94,0.45);padding:2px 6px;border-radius:4px;font-size:0.72rem;font-weight:700;white-space:nowrap;'>Full Tim</span>"
+                        elif plan_txt == "Rotasi Ringan":
+                            p_badge = "<span style='background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.45);padding:2px 6px;border-radius:4px;font-size:0.72rem;font-weight:700;white-space:nowrap;'>Rotasi Ringan</span>"
+                        else:
+                            p_badge = f"<span style='background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.45);padding:2px 6px;border-radius:4px;font-size:0.72rem;font-weight:700;white-space:nowrap;'>{plan_txt}</span>"
+
+                        jeda_v = str(ur.get("jeda", "-"))
+                        alasan_v = str(ur.get("alasan_plan", ""))
+                        up_rows_html.append(
+                            f"<tr style='border-top:1px solid rgba(148,163,184,0.14);' title='{alasan_v}'>"
+                            f"<td style='padding:7px 6px;white-space:nowrap;font-size:0.80rem;color:#94a3b8;'>{ur['date']}<br><span style='font-size:0.70rem;'>Jeda: {jeda_v}</span></td>"
+                            f"<td style='padding:7px 6px;'><b>{ur['opponent']}</b><br><span style='font-size:0.73rem;color:#94a3b8;'>{ur['venue']} · {ur['competition']}</span></td>"
+                            f"<td style='padding:7px 6px;text-align:right;'>{p_badge}<br><span style='font-size:0.70rem;color:#94a3b8;'>{alasan_v}</span></td>"
+                            f"</tr>"
+                        )
+
+                    st.markdown(
+                        f"""
+                        <div style="overflow-x:auto;border:1px solid rgba(148,163,184,0.22);border-radius:10px;background:rgba(148,163,184,0.04);">
+                            <table style="width:100%;border-collapse:collapse;font-size:0.83rem;user-select:none;">
+                                <thead>
+                                    <tr style="background:rgba(148,163,184,0.10);color:#cbd5e1;">
+                                        <th style="padding:8px 6px;text-align:left;">Tanggal</th>
+                                        <th style="padding:8px 6px;text-align:left;">Pertandingan</th>
+                                        <th style="padding:8px 6px;text-align:right;">Rekomendasi Skuad</th>
+                                    </tr>
+                                </thead>
+                                <tbody>{''.join(up_rows_html)}</tbody>
+                            </table>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
                     )
 
                 rec_view = recent_own_df if comp_filter == "Semua Kompetisi" or recent_own_df.empty else recent_own_df[recent_own_df["competition"] == comp_filter]
