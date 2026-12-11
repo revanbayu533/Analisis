@@ -1493,16 +1493,6 @@ def extract_league_and_fixtures_from_fmsave(save_path: str, club_uid: int | None
                     }
                 )
 
-    if merged_league:
-        league_df = (
-            pd.DataFrame(list(merged_league.values()))
-            .sort_values(["points", "gd", "gf", "club"], ascending=[False, False, False, True])
-            .reset_index(drop=True)
-        )
-        league_df.insert(0, "pos", range(1, len(league_df) + 1))
-    else:
-        league_df = pd.DataFrame()
-
     upcoming_df = (
         pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
         if upcoming_rows
@@ -2330,9 +2320,8 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
         except Exception:
             comp_db_map = {}
 
-        league_name = ""
-        main_comp_id: int | None = None
-        league_rows_by_uid: dict[int, dict[str, Any]] = {}
+        UEFA_LEAGUE_PHASE_DB_IDS = {1301394, 1301396, 2000018094}
+        tables_found: list[dict[str, Any]] = []
         club_map: dict[str, int] = {}
         fixtures_warning = ""
 
@@ -2343,31 +2332,45 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                     _safe_getattr(r, "club_uid") == target_uid and _safe_getattr(r, "team_slot") in (0, None)
                     for r in rows_in_tbl
                 )
-                if has_club and main_comp_id is None:
-                    main_comp_id = _safe_getattr(tbl, "competition_id")
-                    league_name = _resolve_competition_name(
-                        main_comp_id, _safe_getattr(tbl, "competition_name"), comp_db_map
-                    )
-                    for r in rows_in_tbl:
-                        c_uid = _safe_getattr(r, "club_uid")
-                        c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
-                        gf = int(_safe_getattr(r, "goals_for", 0) or 0)
-                        ga = int(_safe_getattr(r, "goals_against", 0) or 0)
-                        if c_uid is not None:
-                            if c_uid != target_uid:
-                                club_map[c_name] = int(c_uid)
-                            league_rows_by_uid[int(c_uid)] = {
-                                "club": c_name,
-                                "club_uid": int(c_uid),
-                                "played": int(_safe_getattr(r, "played", 0) or 0),
-                                "won": int(_safe_getattr(r, "won", 0) or 0),
-                                "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
-                                "lost": int(_safe_getattr(r, "lost", 0) or 0),
-                                "gf": gf,
-                                "ga": ga,
-                                "gd": gf - ga,
-                                "points": int(_safe_getattr(r, "points", 0) or 0),
-                            }
+                if not has_club:
+                    continue
+                c_id = _safe_getattr(tbl, "competition_id")
+                db_id = comp_db_map.get(int(c_id), (None, None))[0] if c_id is not None else None
+                is_uefa = db_id in UEFA_LEAGUE_PHASE_DB_IDS
+                base_name = _resolve_competition_name(c_id, _safe_getattr(tbl, "competition_name"), comp_db_map)
+                display_name = f"{base_name} (League Phase)" if is_uefa else base_name
+
+                rows_map: dict[int, dict[str, Any]] = {}
+                for r in rows_in_tbl:
+                    c_uid = _safe_getattr(r, "club_uid")
+                    c_name = str(_safe_getattr(r, "club_name") or _safe_getattr(r, "club_short_name") or f"Club {c_uid}")
+                    gf = int(_safe_getattr(r, "goals_for", 0) or 0)
+                    ga = int(_safe_getattr(r, "goals_against", 0) or 0)
+                    if c_uid is not None:
+                        if c_uid != target_uid:
+                            club_map[c_name] = int(c_uid)
+                        rows_map[int(c_uid)] = {
+                            "pos": int(_safe_getattr(r, "position", 0) or 0),
+                            "club": c_name,
+                            "club_uid": int(c_uid),
+                            "played": int(_safe_getattr(r, "played", 0) or 0),
+                            "won": int(_safe_getattr(r, "won", 0) or 0),
+                            "drawn": int(_safe_getattr(r, "drawn", 0) or 0),
+                            "lost": int(_safe_getattr(r, "lost", 0) or 0),
+                            "gf": gf,
+                            "ga": ga,
+                            "gd": gf - ga,
+                            "points": int(_safe_getattr(r, "points", 0) or 0),
+                        }
+                tables_found.append(
+                    {
+                        "name": display_name,
+                        "comp_id": c_id,
+                        "db_id": db_id,
+                        "is_uefa": is_uefa,
+                        "rows_map": rows_map,
+                    }
+                )
         except Exception as exc:
             fixtures_warning = f"Klasemen & jadwal belum didukung oleh fmsave untuk build FM27 {build_str} ({exc})."
 
@@ -2393,81 +2396,93 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
                     club_map[c_name] = c_uid
             except Exception:
                 pass
-        current_season_year: int | None = None
-        if main_comp_id is not None:
-            season_years = [
-                int(_safe_getattr(fx, "season_start_year"))
-                for fx in all_fixtures
-                if _safe_getattr(fx, "competition_id") == main_comp_id
-                and _safe_getattr(fx, "season_start_year") is not None
-            ]
-            if season_years:
-                current_season_year = max(season_years)
-            elif game_date is not None:
-                current_season_year = game_date.year if game_date.month >= 7 else game_date.year - 1
 
-        fx_standings: dict[int, dict[str, Any]] = {}
-        if main_comp_id is not None:
-            for fx in all_fixtures:
-                if _safe_getattr(fx, "competition_id") != main_comp_id:
-                    continue
-                fx_sy = _safe_getattr(fx, "season_start_year")
-                if current_season_year is not None and fx_sy is not None and int(fx_sy) != current_season_year:
-                    continue
-                h_uid = _safe_getattr(fx, "home_club_uid")
-                a_uid = _safe_getattr(fx, "away_club_uid")
-                h_name = str(_safe_getattr(fx, "home_club_name") or f"Club {h_uid}")
-                a_name = str(_safe_getattr(fx, "away_club_name") or f"Club {a_uid}")
-                if h_uid is None or a_uid is None:
-                    continue
-                for uid_k, nm_k in [(int(h_uid), h_name), (int(a_uid), a_name)]:
-                    if uid_k not in fx_standings:
-                        fx_standings[uid_k] = {
-                            "club": nm_k,
-                            "club_uid": uid_k,
-                            "played": 0,
-                            "won": 0,
-                            "drawn": 0,
-                            "lost": 0,
-                            "gf": 0,
-                            "ga": 0,
-                            "gd": 0,
-                            "points": 0,
-                        }
-                    if uid_k != target_uid:
-                        club_map[nm_k] = uid_k
-                if bool(_safe_getattr(fx, "played", False)):
-                    hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
-                    ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
-                    hs, as_ = fx_standings[int(h_uid)], fx_standings[int(a_uid)]
-                    hs["played"] += 1
-                    as_["played"] += 1
-                    hs["gf"] += hg
-                    hs["ga"] += ag
-                    as_["gf"] += ag
-                    as_["ga"] += hg
-                    if hg > ag:
-                        hs["won"] += 1
-                        hs["points"] += 3
-                        as_["lost"] += 1
-                    elif hg < ag:
-                        as_["won"] += 1
-                        as_["points"] += 3
-                        hs["lost"] += 1
-                    else:
-                        hs["drawn"] += 1
-                        as_["drawn"] += 1
-                        hs["points"] += 1
-                        as_["points"] += 1
-                    hs["gd"] = hs["gf"] - hs["ga"]
-                    as_["gd"] = as_["gf"] - as_["ga"]
+        # Urutkan tabel: liga domestik (Premier League, dll.) SELALU pertama, lalu UEFA League Phase (UCL/UEL/UECL)
+        tables_found.sort(key=lambda item: (1 if item["is_uefa"] else 0, item["name"]))
 
-        merged_league: dict[int, dict[str, Any]] = {}
-        for uid_k, row_fx in fx_standings.items():
-            merged_league[uid_k] = league_rows_by_uid.get(uid_k, row_fx)
-        for uid_k, row_lt in league_rows_by_uid.items():
-            if uid_k not in merged_league:
-                merged_league[uid_k] = row_lt
+        # Bangun DataFrame tiap klasemen (untuk UEFA League Phase JANGAN gabung kualifikasi; domestik lengkapi jika < 18 klub)
+        league_tables_dict: dict[str, dict[str, Any]] = {}
+        for t_info in tables_found:
+            t_comp_id = t_info["comp_id"]
+            t_rows_map: dict[int, dict[str, Any]] = dict(t_info["rows_map"])
+            if not t_info["is_uefa"] and len(t_rows_map) < 18 and t_comp_id is not None and all_fixtures:
+                season_years = [
+                    int(_safe_getattr(fx, "season_start_year"))
+                    for fx in all_fixtures
+                    if _safe_getattr(fx, "competition_id") == t_comp_id
+                    and _safe_getattr(fx, "season_start_year") is not None
+                ]
+                cur_sy = max(season_years) if season_years else (
+                    (game_date.year if game_date.month >= 7 else game_date.year - 1) if game_date is not None else None
+                )
+                fx_standings: dict[int, dict[str, Any]] = {}
+                for fx in all_fixtures:
+                    if _safe_getattr(fx, "competition_id") != t_comp_id:
+                        continue
+                    fx_sy = _safe_getattr(fx, "season_start_year")
+                    if cur_sy is not None and fx_sy is not None and int(fx_sy) != cur_sy:
+                        continue
+                    h_uid = _safe_getattr(fx, "home_club_uid")
+                    a_uid = _safe_getattr(fx, "away_club_uid")
+                    h_name = str(_safe_getattr(fx, "home_club_name") or f"Club {h_uid}")
+                    a_name = str(_safe_getattr(fx, "away_club_name") or f"Club {a_uid}")
+                    if h_uid is None or a_uid is None:
+                        continue
+                    for uid_k, nm_k in [(int(h_uid), h_name), (int(a_uid), a_name)]:
+                        if uid_k not in fx_standings:
+                            fx_standings[uid_k] = {
+                                "pos": 0, "club": nm_k, "club_uid": uid_k,
+                                "played": 0, "won": 0, "drawn": 0, "lost": 0,
+                                "gf": 0, "ga": 0, "gd": 0, "points": 0,
+                            }
+                        if uid_k != target_uid:
+                            club_map[nm_k] = uid_k
+                    if bool(_safe_getattr(fx, "played", False)):
+                        hg = int(_safe_getattr(fx, "home_goals", 0) or 0)
+                        ag = int(_safe_getattr(fx, "away_goals", 0) or 0)
+                        hs, as_ = fx_standings[int(h_uid)], fx_standings[int(a_uid)]
+                        hs["played"] += 1
+                        as_["played"] += 1
+                        hs["gf"] += hg
+                        hs["ga"] += ag
+                        as_["gf"] += ag
+                        as_["ga"] += hg
+                        if hg > ag:
+                            hs["won"] += 1
+                            hs["points"] += 3
+                            as_["lost"] += 1
+                        elif hg < ag:
+                            as_["won"] += 1
+                            as_["points"] += 3
+                            hs["lost"] += 1
+                        else:
+                            hs["drawn"] += 1
+                            as_["drawn"] += 1
+                            hs["points"] += 1
+                            as_["points"] += 1
+                        hs["gd"] = hs["gf"] - hs["ga"]
+                        as_["gd"] = as_["gf"] - as_["ga"]
+                for uid_k, row_fx in fx_standings.items():
+                    if uid_k not in t_rows_map:
+                        t_rows_map[uid_k] = row_fx
+
+            if t_rows_map:
+                t_df = pd.DataFrame(list(t_rows_map.values()))
+                if (t_df["pos"] > 0).all() and len(t_df) == len(t_info["rows_map"]):
+                    t_df = t_df.sort_values("pos").reset_index(drop=True)
+                else:
+                    t_df = (
+                        t_df.sort_values(["points", "gd", "gf", "club"], ascending=[False, False, False, True])
+                        .reset_index(drop=True)
+                    )
+                    t_df["pos"] = range(1, len(t_df) + 1)
+                league_tables_dict[t_info["name"]] = {
+                    "df": t_df,
+                    "is_uefa": t_info["is_uefa"],
+                }
+
+        league_name = next(iter(league_tables_dict.keys()), "")
+        league_df = league_tables_dict[league_name]["df"] if league_name else pd.DataFrame()
 
         upcoming_rows: list[dict[str, Any]] = []
         recent_rows: list[dict[str, Any]] = []
@@ -2572,16 +2587,6 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
         except Exception:
             tms_by_key = {}
 
-    if merged_league:
-        league_df = (
-            pd.DataFrame(list(merged_league.values()))
-            .sort_values(["points", "gd", "gf", "club"], ascending=[False, False, False, True])
-            .reset_index(drop=True)
-        )
-        league_df.insert(0, "pos", range(1, len(league_df) + 1))
-    else:
-        league_df = pd.DataFrame()
-
     upcoming_df = (
         pd.DataFrame(upcoming_rows).sort_values("_sort_date", ascending=True).drop(columns=["_sort_date"]).head(15).reset_index(drop=True)
         if upcoming_rows
@@ -2630,6 +2635,7 @@ def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float
             "game_date": str(game_date) if game_date else None,
             "league_name": league_name,
             "league_df": league_df,
+            "league_tables": league_tables_dict,
             "upcoming_df": upcoming_df,
             "recent_own_df": recent_own_df,
             "club_map": dict(sorted(club_map.items())),
@@ -4185,37 +4191,63 @@ with tab_match:
         with sub_league:
             lc1, lc2 = st.columns([3, 2])
             with lc1:
-                st.subheader(f"Klasemen — {lf_data['league_name'] or 'Liga'}")
-                if league_df.empty:
+                avail_tables = lf_data.get("league_tables") or {}
+                if avail_tables:
+                    table_names = list(avail_tables.keys())
+                    selected_tbl_name = (
+                        st.selectbox("Pilih Klasemen Kompetisi", table_names, index=0, key="select_league_table")
+                        if len(table_names) > 1
+                        else table_names[0]
+                    )
+                    active_tbl_df = avail_tables[selected_tbl_name]["df"]
+                    is_uefa_tbl = bool(avail_tables[selected_tbl_name].get("is_uefa", False))
+                else:
+                    selected_tbl_name = lf_data["league_name"] or "Liga"
+                    active_tbl_df = league_df
+                    is_uefa_tbl = False
+
+                st.subheader(f"Klasemen — {selected_tbl_name}")
+                if active_tbl_df.empty:
                     st.info("Klasemen liga belum terbaca dari save `.fm` ini.")
                 else:
-                    total_clubs = len(league_df)
+                    total_clubs = len(active_tbl_df)
                     rel_cutoff = total_clubs - 3 if total_clubs >= 16 else total_clubs - 2
 
                     tbl_rows_html: list[str] = []
-                    for _, lr in league_df.iterrows():
+                    for _, lr in active_tbl_df.iterrows():
                         pos_n = int(lr["pos"])
                         c_name = str(lr["club"])
                         is_own = (c_name == club_label) or (lr.get("club_uid") == active_club_uid)
 
-                        if pos_n == 1:
-                            badge = "<span style='background:rgba(245,158,11,0.22);color:#fbbf24;border:1px solid rgba(245,158,11,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>C</span>"
-                            border_color = "#fbbf24"
-                        elif 2 <= pos_n <= 4:
-                            badge = "<span style='background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UCL</span>"
-                            border_color = "#38bdf8"
-                        elif pos_n == 5:
-                            badge = "<span style='background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UEL</span>"
-                            border_color = "#fb923c"
-                        elif pos_n == 6:
-                            badge = "<span style='background:rgba(52,211,153,0.18);color:#34d399;border:1px solid rgba(52,211,153,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UECL</span>"
-                            border_color = "#34d399"
-                        elif pos_n > rel_cutoff:
-                            badge = "<span style='background:rgba(244,63,94,0.20);color:#fb7185;border:1px solid rgba(244,63,94,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>R</span>"
-                            border_color = "#f43f5e"
+                        if is_uefa_tbl:
+                            if 1 <= pos_n <= 8:
+                                badge = "<span style='background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>R16</span>"
+                                border_color = "#38bdf8"
+                            elif 9 <= pos_n <= 24:
+                                badge = "<span style='background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>PO</span>"
+                                border_color = "#fb923c"
+                            else:
+                                badge = "<span style='background:rgba(244,63,94,0.20);color:#fb7185;border:1px solid rgba(244,63,94,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>OUT</span>"
+                                border_color = "#f43f5e"
                         else:
-                            badge = ""
-                            border_color = "transparent"
+                            if pos_n == 1:
+                                badge = "<span style='background:rgba(245,158,11,0.22);color:#fbbf24;border:1px solid rgba(245,158,11,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>C</span>"
+                                border_color = "#fbbf24"
+                            elif 2 <= pos_n <= 4:
+                                badge = "<span style='background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UCL</span>"
+                                border_color = "#38bdf8"
+                            elif pos_n == 5:
+                                badge = "<span style='background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UEL</span>"
+                                border_color = "#fb923c"
+                            elif pos_n == 6:
+                                badge = "<span style='background:rgba(52,211,153,0.18);color:#34d399;border:1px solid rgba(52,211,153,0.45);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>UECL</span>"
+                                border_color = "#34d399"
+                            elif pos_n > rel_cutoff:
+                                badge = "<span style='background:rgba(244,63,94,0.20);color:#fb7185;border:1px solid rgba(244,63,94,0.5);padding:1px 6px;border-radius:6px;font-size:0.72rem;font-weight:700;'>R</span>"
+                                border_color = "#f43f5e"
+                            else:
+                                badge = ""
+                                border_color = "transparent"
 
                         row_bg = "background:rgba(16,185,129,0.14);font-weight:700;" if is_own else ""
                         gd_val = int(lr["gd"])
@@ -4235,6 +4267,22 @@ with tab_match:
                             f"<td style='padding:6px 8px;text-align:center;font-weight:700;'>{int(lr['points'])}</td>"
                             f"</tr>"
                         )
+
+                    legend_html = (
+                        """
+                        <span><b style="color:#38bdf8;">R16</b> Lolos Otomatis 16 Besar (1–8)</span>
+                        <span><b style="color:#fb923c;">PO</b> Play-off Knockout (9–24)</span>
+                        <span><b style="color:#fb7185;">OUT</b> Tersingkir (25–36)</span>
+                        """
+                        if is_uefa_tbl
+                        else """
+                        <span><b style="color:#fbbf24;">C</b> Juara / Puncak</span>
+                        <span><b style="color:#38bdf8;">UCL</b> Champions League</span>
+                        <span><b style="color:#fb923c;">UEL</b> Europa League</span>
+                        <span><b style="color:#34d399;">UECL</b> Conference League</span>
+                        <span><b style="color:#fb7185;">R</b> Degradasi</span>
+                        """
+                    )
 
                     st.markdown(
                         f"""
@@ -4259,11 +4307,7 @@ with tab_match:
                             </table>
                         </div>
                         <div style="margin-top:0.55rem;font-size:0.78rem;opacity:0.85;display:flex;flex-wrap:wrap;gap:0.65rem;">
-                            <span><b style="color:#fbbf24;">C</b> Juara / Puncak</span>
-                            <span><b style="color:#38bdf8;">UCL</b> Champions League</span>
-                            <span><b style="color:#fb923c;">UEL</b> Europa League</span>
-                            <span><b style="color:#34d399;">UECL</b> Conference League</span>
-                            <span><b style="color:#fb7185;">R</b> Degradasi</span>
+                            {legend_html}
                         </div>
                         """,
                         unsafe_allow_html=True,
