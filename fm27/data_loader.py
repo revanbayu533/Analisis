@@ -193,11 +193,13 @@ def build_demo_season_stats() -> pd.DataFrame:
     ]
     return pd.DataFrame(demo_stats).sort_values("avg_rating", ascending=False).reset_index(drop=True)
 
+@st.cache_data(show_spinner=False, max_entries=4)
 def analyze_opponent_from_fmsave(
     save_path: str,
     opponent_uid: int,
     own_avg_ca: float,
     own_line_ca_tuple: tuple[tuple[str, float], ...],
+    _mtime: float = 0.0,
 ) -> dict[str, Any]:
     """Analisis mendalam lawan: 5 laga terakhir, kekuatan, kelemahan, taktik, dan saran counter."""
     own_line_ca = dict(own_line_ca_tuple)

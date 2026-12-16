@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any
 
@@ -65,13 +66,14 @@ def render_match_tab(
             if not opp_names:
                 st.info("Belum ada daftar klub lawan yang terbaca dari jadwal/klasemen save `.fm` ini.")
             else:
+                next_sig = f"{next_match['date']}_{next_match['opponent']}" if next_match is not None else "none"
                 om1, om2 = st.columns([2, 3])
                 with om1:
                     selected_opp_name = st.selectbox(
-                        "Pilih Lawan untuk Dianalisis (Default: Next Match)",
+                        "Pilih Lawan untuk Dianalisis (Otomatis: Next Match)",
                         options=opp_names,
                         index=default_opp_idx,
-                        key="opp_scout_select",
+                        key=f"opp_scout_select_{next_sig}",
                     )
                 with om2:
                     if next_match is not None and selected_opp_name == next_match["opponent"]:
@@ -105,23 +107,28 @@ def render_match_tab(
                     for pg in ["GK", "DF", "MF", "FW"]
                 )
                 opp_uid = club_map[selected_opp_name]
-                opp_cache_key = f"loaded_opp_{active_save_path}_{opp_uid}"
-                load_opp_btn = st.button(
-                    f"Analisis Lawan: {selected_opp_name}",
-                    key=f"btn_load_opp_{opp_uid}",
-                    type="primary",
-                )
-                if load_opp_btn:
-                    st.session_state[opp_cache_key] = True
+                file_mtime = os.path.getmtime(active_save_path) if os.path.exists(active_save_path) else 0.0
+                is_next_match_opp = next_match is not None and selected_opp_name == next_match["opponent"]
+                opp_cache_key = f"loaded_opp_{active_save_path}_{opp_uid}_{file_mtime}"
+
+                if not is_next_match_opp:
+                    load_opp_btn = st.button(
+                        f"Analisis Lawan: {selected_opp_name}",
+                        key=f"btn_load_opp_{opp_uid}",
+                        type="primary",
+                    )
+                    if load_opp_btn:
+                        st.session_state[opp_cache_key] = True
 
                 opp_report = None
-                if st.session_state.get(opp_cache_key):
+                if is_next_match_opp or st.session_state.get(opp_cache_key):
                     with st.spinner(f"Menganalisis kekuatan & kelemahan {selected_opp_name}..."):
-                        opp_report = analyze_opponent_from_fmsave(active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs)
+                        opp_report = analyze_opponent_from_fmsave(
+                            active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs, _mtime=file_mtime
+                        )
                 else:
                     st.info(
-                        f"Klik **Analisis Lawan: {selected_opp_name}** di atas untuk memuat laporan lawan, duel 2 formasi, dan Chat AI "
-                        "(dibuat on-demand agar loading awal aplikasi tetap cepat saat FM27 sedang berjalan)."
+                        f"Klik **Analisis Lawan: {selected_opp_name}** di atas untuk memuat laporan lawan, duel 2 formasi, dan Chat AI."
                     )
 
                 if opp_report:
