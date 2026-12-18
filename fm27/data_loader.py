@@ -199,7 +199,7 @@ def analyze_opponent_from_fmsave(
     opponent_uid: int,
     own_avg_ca: float,
     own_line_ca_tuple: tuple[tuple[str, float], ...],
-    _mtime: float = 0.0,
+    file_mtime: float = 0.0,
 ) -> dict[str, Any]:
     """Analisis mendalam lawan: 5 laga terakhir, kekuatan, kelemahan, taktik, dan saran counter."""
     own_line_ca = dict(own_line_ca_tuple)
@@ -447,7 +447,7 @@ def _detect_default_fm_dir() -> str:
 
 
 @st.cache_data(show_spinner=False, max_entries=2)
-def _load_save_bundle_cached(save_path: str, club_uid: int | None, _mtime: float) -> dict[str, Any]:
+def _load_save_bundle_cached(save_path: str, club_uid: int | None, file_mtime: float) -> dict[str, Any]:
     """Buka file .fm HANYA SEKALI untuk membaca skuad, taktik, statistik musim, klasemen, dan jadwal sekaligus."""
     empty_bundle: dict[str, Any] = {
         "df_squad": pd.DataFrame(),

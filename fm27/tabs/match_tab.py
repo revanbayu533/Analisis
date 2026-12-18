@@ -124,7 +124,7 @@ def render_match_tab(
                 if is_next_match_opp or st.session_state.get(opp_cache_key):
                     with st.spinner(f"Menganalisis kekuatan & kelemahan {selected_opp_name}..."):
                         opp_report = analyze_opponent_from_fmsave(
-                            active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs, _mtime=file_mtime
+                            active_save_path, opp_uid, float(avg_ca), own_line_ca_pairs, file_mtime=file_mtime
                         )
                 else:
                     st.info(
